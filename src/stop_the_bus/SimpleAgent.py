@@ -1,5 +1,7 @@
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
+from enum import Enum, auto
 from typing import cast
 
 from stop_the_bus.Card import Card, Rank, Suit
@@ -16,11 +18,48 @@ from stop_the_bus.Hand import (
     compute_rank_to_card_indices,
     compute_ranks_with_single_cards,
     database_from_hand,
+    flush_value,
+    hand_value,
+    is_flush,
+    is_prile,
 )
 
 log: logging.Logger = logging.getLogger(__name__)
 
 PRILE_SIZE: int = 3
+
+# The lowest flush the agent will stop the bus on. A prile always stops the bus.
+STOP_THE_BUS_MINIMUM_FLUSH_VALUE: int = 23
+
+
+class DiscardUse(Enum):
+    """What the top card of the discard pile would do for a hand if it was picked up."""
+
+    THROWN_BACK = auto()  # The discard logic would discard it again straight away
+    PRILE = auto()  # It completes a prile
+    FLUSH_UPGRADE = auto()  # It replaces a lower card in a flush we already hold
+    FLUSH_MADE = auto()  # It turns two suited cards into a flush
+    PAIR = auto()  # It pairs a card that we keep
+    SUITED = auto()  # It joins a card of the same suit that we keep
+    SINGLE = auto()  # It is kept, but shares no rank or suit with the rest of the hand
+
+
+@dataclass(frozen=True)
+class DrawThresholds:
+    """The minimum gain in hand value needed before the agent picks up the top card of the
+    discard pile rather than drawing blind from the deck, for each thing the card could do.
+
+    A card that completes a prile is always picked up. A card that would be thrown back, or
+    kept as a singleton, never is.
+    """
+
+    flush_upgrade: int = 2
+    flush_made: int = 5
+    pair: int = 3
+    suited: int = 5
+
+
+DEFAULT_DRAW_THRESHOLDS: DrawThresholds = DrawThresholds()
 
 PAIR_IN_SHORT_SUITS: Rule = Rule(
     head=Atom(
@@ -232,18 +271,84 @@ class SimpleAgent:
     next_draw_function: DrawFunction | None = None
 
     def draw(self, view: View) -> tuple[Card, bool]:
-        if self.next_draw_function is not None:
-            if self.next_draw_function(view):
-                return (view.round.draw_from_deck(), True)
-            else:
-                return (view.round.draw_from_discard(), False)
+        # A draw function returns True to draw from the deck, False to take the top discard
+        draw_function: DrawFunction = self.next_draw_function or SimpleAgent.draw_default
 
-        log.warning("No next_draw_function set, defaulting to drawing from deck")
-        return (view.round.draw_from_deck(), True)
+        if draw_function(view):
+            return (view.round.draw_from_deck(), True)
+
+        return (view.round.draw_from_discard(), False)
+
+    @staticmethod
+    def classify_discard(hand: Hand, top_discard: Card) -> tuple[DiscardUse, int]:
+        """Work out what picking up the top discard would do for the hand, and how much it
+        would add to the hand's value once the discard logic has thrown a card away."""
+        candidate_hand: Hand = [*hand, top_discard]
+        discard_index, _ = SimpleAgent.compute_discard_index(candidate_hand)
+
+        if discard_index == len(hand):
+            return (DiscardUse.THROWN_BACK, 0)
+
+        kept_from_hand: Hand = [card for i, card in enumerate(hand) if i != discard_index]
+        kept_hand: Hand = [*kept_from_hand, top_discard]
+        gain: int = hand_value(kept_hand) - hand_value(hand)
+
+        if is_prile(kept_hand):
+            return (DiscardUse.PRILE, gain)
+
+        if is_flush(kept_hand):
+            return (DiscardUse.FLUSH_UPGRADE if is_flush(hand) else DiscardUse.FLUSH_MADE, gain)
+
+        if any(card.rank == top_discard.rank for card in kept_from_hand):
+            return (DiscardUse.PAIR, gain)
+
+        if any(card.suit == top_discard.suit for card in kept_from_hand):
+            return (DiscardUse.SUITED, gain)
+
+        return (DiscardUse.SINGLE, gain)
+
+    @staticmethod
+    def should_take_discard(
+        hand: Hand, top_discard: Card, thresholds: DrawThresholds = DEFAULT_DRAW_THRESHOLDS
+    ) -> bool:
+        use, gain = SimpleAgent.classify_discard(hand, top_discard)
+
+        match use:
+            # e.g. [5S, 5D, KC] + 5H
+            case DiscardUse.PRILE:
+                return True
+
+            # e.g. [4S, 9S, KS] + 7S -> gain of 3
+            case DiscardUse.FLUSH_UPGRADE:
+                return gain >= thresholds.flush_upgrade
+
+            # e.g. [9S, KS, 4D] + 6S -> gain of 6
+            case DiscardUse.FLUSH_MADE:
+                return gain >= thresholds.flush_made
+
+            # e.g. [5S, 2D, 3C] + 5H -> gain of 0
+            case DiscardUse.PAIR:
+                return gain >= thresholds.pair
+
+            # e.g. [9S, 6D, 4C] + KS -> gain of 10
+            case DiscardUse.SUITED:
+                return gain >= thresholds.suited
+
+            case DiscardUse.THROWN_BACK | DiscardUse.SINGLE:
+                return False
+
+    @staticmethod
+    def draw_default(view: View) -> bool:
+        if not view.discard_pile:
+            return True
+
+        return not SimpleAgent.should_take_discard(view.hand, view.discard_pile[-1])
 
     @staticmethod
     def draw_flush(view: View) -> bool:
-        raise NotImplementedError()
+        # Holding a flush, the only discard worth taking is a higher card of the same suit,
+        # which the default draw logic already handles as a flush upgrade
+        return SimpleAgent.draw_default(view)
 
     @staticmethod
     def compute_discard_index(hand: Hand) -> tuple[int, DrawFunction | None]:
@@ -557,4 +662,11 @@ class SimpleAgent:
         return view.round.discard(discard_index)
 
     def stop_the_bus(self, view: View) -> bool:
-        raise NotImplementedError()
+        if not view.can_stop_the_bus:
+            return False
+
+        hand: Hand = view.hand
+        if is_prile(hand) or flush_value(hand) >= STOP_THE_BUS_MINIMUM_FLUSH_VALUE:
+            return view.round.stop_the_bus()
+
+        return False
