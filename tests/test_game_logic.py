@@ -1230,6 +1230,14 @@ def test_simple_agent_classify_discard(suits: list[Suit], permutation: list[int]
             Card(suit1, Rank.Two),
             DiscardUse.FLUSH_MADE,
             2,
+            True,
+        ),
+        # A completed flush that cannot stop the bus is not worth taking
+        (
+            [Card(suit1, Rank.Four), Card(suit1, Rank.Nine), Card(suit2, Rank.King)],
+            Card(suit1, Rank.Five),
+            DiscardUse.FLUSH_MADE,
+            5,
             False,
         ),
         # Making a pair
@@ -1254,6 +1262,21 @@ def test_simple_agent_classify_discard(suits: list[Suit], permutation: list[int]
             3,
             True,
         ),
+        # A pair of aces is always worth taking
+        (
+            [Card(suit1, Rank.Ace), Card(suit2, Rank.Seven), Card(suit3, Rank.Four)],
+            Card(suit4, Rank.Ace),
+            DiscardUse.PAIR,
+            0,
+            True,
+        ),
+        (
+            [Card(suit1, Rank.Three), Card(suit2, Rank.Nine), Card(suit3, Rank.King)],
+            Card(suit4, Rank.Three),
+            DiscardUse.PAIR,
+            0,
+            False,
+        ),
         # Joining a card of the same suit
         (
             [Card(suit1, Rank.Nine), Card(suit2, Rank.Six), Card(suit3, Rank.Four)],
@@ -1269,12 +1292,33 @@ def test_simple_agent_classify_discard(suits: list[Suit], permutation: list[int]
             3,
             False,
         ),
-        # A high card that matches nothing is kept, but not worth taking
+        (
+            [Card(suit1, Rank.Eight), Card(suit2, Rank.Seven), Card(suit3, Rank.Five)],
+            Card(suit1, Rank.Six),
+            DiscardUse.SUITED,
+            6,
+            False,
+        ),
+        (
+            [Card(suit1, Rank.Queen), Card(suit2, Rank.Nine), Card(suit3, Rank.Four)],
+            Card(suit1, Rank.Seven),
+            DiscardUse.SUITED,
+            7,
+            True,
+        ),
+        # A high card that matches nothing is only worth taking over a very weak hand
         (
             [Card(suit1, Rank.Two), Card(suit2, Rank.Four), Card(suit3, Rank.Six)],
             Card(suit4, Rank.Ace),
             DiscardUse.SINGLE,
             5,
+            True,
+        ),
+        (
+            [Card(suit1, Rank.Two), Card(suit2, Rank.Four), Card(suit3, Rank.Eight)],
+            Card(suit4, Rank.Ace),
+            DiscardUse.SINGLE,
+            3,
             False,
         ),
         # A low card that matches nothing is thrown straight back
@@ -1308,7 +1352,7 @@ def test_simple_agent_draw_thresholds_are_adjustable() -> None:
     top_discard: Card = Card(Suit.Hearts, Rank.Five)
 
     assert not SimpleAgent.should_take_discard(hand, top_discard)
-    assert SimpleAgent.should_take_discard(hand, top_discard, DrawThresholds(pair=0))
+    assert SimpleAgent.should_take_discard(hand, top_discard, DrawThresholds(pair_gain=0))
 
 
 @given(st.lists(from_type(Card), min_size=4, max_size=4, unique=True))

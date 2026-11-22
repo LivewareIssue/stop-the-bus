@@ -46,17 +46,28 @@ class DiscardUse(Enum):
 
 @dataclass(frozen=True)
 class DrawThresholds:
-    """The minimum gain in hand value needed before the agent picks up the top card of the
-    discard pile rather than drawing blind from the deck, for each thing the card could do.
+    """What the top card of the discard pile has to do for a hand before the agent picks it up
+    rather than drawing blind from the deck.
 
-    A card that completes a prile is always picked up. A card that would be thrown back, or
-    kept as a singleton, never is.
+    A card that completes a prile is always picked up. A card that the discard logic would
+    throw straight back never is.
+
+    The defaults are fitted to one player's answers to 35 context-free questions, so treat
+    them as provisional.
     """
 
-    flush_upgrade: int = 2
-    flush_made: int = 5
-    pair: int = 3
-    suited: int = 5
+    # Minimum gain in hand value when the card replaces a lower card in a flush we hold
+    flush_upgrade_gain: int = 2
+    # Minimum value of the flush the card completes. By default, a flush that can stop the bus
+    flush_made_value: int = STOP_THE_BUS_HAND_VALUE_THRESHOLD
+    # Minimum gain in hand value when the card makes a pair
+    pair_gain: int = 3
+    # Ranks that are always worth pairing, whatever the gain
+    always_pair_ranks: frozenset[Rank] = frozenset({Rank.Ace})
+    # Minimum gain in hand value when the card joins one card of the same suit
+    suited_gain: int = 7
+    # Minimum gain in hand value when the card shares no rank or suit with the rest of the hand
+    single_gain: int = 5
 
 
 DEFAULT_DRAW_THRESHOLDS: DrawThresholds = DrawThresholds()
@@ -320,21 +331,27 @@ class SimpleAgent:
 
             # e.g. [4S, 9S, KS] + 7S -> gain of 3
             case DiscardUse.FLUSH_UPGRADE:
-                return gain >= thresholds.flush_upgrade
+                return gain >= thresholds.flush_upgrade_gain
 
-            # e.g. [9S, KS, 4D] + 6S -> gain of 6
+            # e.g. [9S, KS, 4D] + 6S -> a flush worth 25
             case DiscardUse.FLUSH_MADE:
-                return gain >= thresholds.flush_made
+                return hand_value(hand) + gain >= thresholds.flush_made_value
 
-            # e.g. [5S, 2D, 3C] + 5H -> gain of 0
+            # e.g. [7S, 3D, 6C] + 7D -> gain of 3, or [AS, 7D, 4C] + AH -> a pair of aces
             case DiscardUse.PAIR:
-                return gain >= thresholds.pair
+                return (
+                    top_discard.rank in thresholds.always_pair_ranks or gain >= thresholds.pair_gain
+                )
 
             # e.g. [9S, 6D, 4C] + KS -> gain of 10
             case DiscardUse.SUITED:
-                return gain >= thresholds.suited
+                return gain >= thresholds.suited_gain
 
-            case DiscardUse.THROWN_BACK | DiscardUse.SINGLE:
+            # e.g. [2S, 4D, 6C] + AH -> gain of 5
+            case DiscardUse.SINGLE:
+                return gain >= thresholds.single_gain
+
+            case DiscardUse.THROWN_BACK:
                 return False
 
     @staticmethod
