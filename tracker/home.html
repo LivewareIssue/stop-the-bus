@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Card games</title>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1 id="title">Card games</h1>
+    <span class="sub" id="sub"></span>
+  </header>
+  <main id="main"></main>
+  <div class="actions" id="actions"></div>
+  <footer>
+    <span class="status" id="status" role="status"></span>
+    <span class="links"></span>
+  </footer>
+</div>
+<script>
+"use strict";
+// The front page: the games on offer, and the games this phone has taken part in.
+const GAMES = {
+  stopbus: { name: "Stop the Bus", path: "play/", about: "Three cards each. Build a flush or a prile and stop the bus. 2 to 8 players." },
+  trumps: { name: "Trumps", path: "trumps/", about: "Knockout whist with a dog’s chance. 2 to 7 players." },
+};
+function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+function recall(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+
+// Games remembered on this phone, newest first. Older Stop the Bus games only left their key.
+function rememberedGames() {
+  let list = [];
+  try { list = JSON.parse(recall("stb-games") || "[]"); } catch (e) { list = []; }
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key.startsWith("stb-key-")) continue;
+      const id = key.slice(8);
+      if (id && id !== "null" && !list.some(g => g.id === id)) list.push({ id, key: localStorage.getItem(key), kind: "stopbus", at: 0 });
+    }
+  } catch (e) { /* storage unavailable */ }
+  return list.filter(g => g && g.id && g.key && GAMES[g.kind]).slice(0, 8);
+}
+function forget(id) {
+  try {
+    localStorage.removeItem("stb-key-" + id);
+    localStorage.setItem("stb-games", JSON.stringify(JSON.parse(recall("stb-games") || "[]").filter(g => g.id !== id)));
+  } catch (e) { /* not essential */ }
+}
+function describe(view) {
+  const names = (view.seats ? view.seats.map(s => s.name) : view.people).join(", ");
+  let where = "";
+  if (view.phase === "lobby") where = "waiting room";
+  else if (view.phase === "game_over") where = "finished";
+  else if (view.kind === "trumps") where = "hand " + view.hand_number + " of 7";
+  else where = "round " + view.round_number;
+  const turn = view.kind === "trumps" ? view.turn : view.current;
+  const yours = view.phase !== "lobby" && view.phase !== "game_over" && turn === view.you;
+  return { names, where: where + (yours ? " · your turn" : "") };
+}
+
+const main = document.getElementById("main");
+document.getElementById("sub").textContent = "";
+const games = el("section", "menu");
+for (const kind of Object.keys(GAMES)) {
+  const a = el("a", "game-link"); a.href = GAMES[kind].path;
+  a.append(el("b", null, GAMES[kind].name), el("small", null, GAMES[kind].about));
+  games.append(a);
+}
+const tracker = el("a", "game-link"); tracker.href = "tracker/";
+tracker.append(el("b", null, "Stop the Bus table tracker"), el("small", null, "For a real table: record what everyone does and ask the agent what it would play."));
+games.append(tracker);
+main.append(games);
+
+const mine = rememberedGames();
+if (mine.length) {
+  const block = el("section", "block tight");
+  block.append(el("span", "label", "Your games on this phone"));
+  main.append(block);
+  for (const game of mine) {
+    const a = el("a", "resume"); a.href = GAMES[game.kind].path + "?g=" + encodeURIComponent(game.id) + "&k=" + encodeURIComponent(game.key);
+    const title = el("b", null, GAMES[game.kind].name), detail = el("small", null, "Checking…");
+    a.append(title, el("span", "go", "Open"), detail);
+    block.append(a);
+    fetch("api/game", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "state", game: game.id, key: game.key }) })
+      .then(r => r.json().then(body => ({ ok: r.ok, status: r.status, body })))
+      .then(({ ok, status, body }) => {
+        if (ok && body.view) { const d = describe(body.view); title.textContent = GAMES[game.kind].name + " · " + d.where; detail.textContent = d.names; }
+        else if (status === 400) { forget(game.id); a.remove(); if (!block.querySelector("a")) block.remove(); }
+        else detail.textContent = "Could not check this game just now.";
+      })
+      .catch(() => { detail.textContent = "Could not check this game just now."; });
+  }
+}
+</script>
+</body>
+</html>

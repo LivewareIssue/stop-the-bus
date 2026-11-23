@@ -1,30 +1,41 @@
-# Game tracker
+# Card games site
 
-A phone-sized page for tracking a real game of Stop the Bus and asking the rules-based
-`SimpleAgent` what it would do on your turn.
+A small site for playing card games on phones, served by one AWS Lambda function.
 
-You record what everyone can see at the table: what each opponent drew (deck or discard),
-what they threw, and whether they stopped the bus. On your turn the agent says whether to
-take the top discard, which card to throw, and whether to stop the bus. The page works out
-whose turn it is, which cards opponents are known to hold, and when the round ends.
+- **Stop the Bus** (`play/`) and **Trumps** (`trumps/`) are online games for any mix of people
+  and rules-based agents. One person creates a game and gets a single link to send round;
+  everyone who opens it takes a place in a waiting room, the host chooses how many agents sit
+  in, and then deals. Each person plays on their own phone and only sees their own cards. The
+  server deals and runs the game.
+- **The table tracker** (`tracker/`) is for a real game of Stop the Bus. You record what
+  everyone can see at the table (what each opponent drew and threw, and whether they stopped
+  the bus) and on your turn the `SimpleAgent` says what it would do.
+- The home page lists these, and the games the phone has taken part in, so a game in progress
+  can be picked up again.
 
-There is also an online game at `play/` under the same address, for 2 to 8 players in any mix
-of people and `SimpleAgent` players. One person creates a game and gets a single link to send
-round; everyone who opens it takes a place in a waiting room, the host chooses how many agents
-sit in, and then deals. Each person plays on their own phone. The server deals and runs the
-game on the same engine as the simulations.
+## Adding a game
+
+A game is a module with the same few functions as `online.py` (Stop the Bus) and `trumps.py`:
+`new_game`, `start`, `act`, `advance`, `play_again`, `view` and `upgrade`, plus `KIND`,
+`MIN_PLAYERS` and `MAX_PLAYERS`. Register it in `GAMES` in `handler.py`, give it a page that
+calls `startRoom()` from `room.js` with a function to draw the game, and add both to `PAGES`,
+`build.py` and the home page. Waiting rooms, links, keys, saving and the calibration record
+are shared (`rooms.py`, `store.py`, `room.js`).
 
 ## How it works
 
-- `handler.py` is an AWS Lambda handler. It serves `index.html` and one endpoint,
-  `POST api/advise`, which calls `SimpleAgent` directly. It keeps no state.
-- `index.html` keeps the whole game in the browser (`localStorage`) as a list of events, so
+- `handler.py` is an AWS Lambda handler. It serves the pages, the two files they share
+  (`site.css`, `room.js`), and two endpoints.
+- `POST api/advise` serves the tracker: it calls `SimpleAgent` directly and keeps no state.
+- `tracker.html` keeps the whole game in the browser (`localStorage`) as a list of events, so
   **Undo** just removes the last one. **Menu > Copy the game log** exports it as JSON,
   including what the agent advised at each step and what you actually did.
 - Every URL starts with a secret path segment, set in the `TRACKER_TOKEN` environment
   variable. Requests without it get a 404.
-- `online.py` runs the online game. A game is one small JSON document; each request loads
-  it, applies one move, lets the agents play until a person is needed again, and saves it.
+- `POST api/game` serves the online games. A game is one small JSON document; each request
+  loads it, applies one move, lets the agents play until a person is needed again, and saves
+  it. `online.py` does this for Stop the Bus on the simulation engine; `trumps.py` holds the
+  rules of Trumps and a simple agent for its agent seats.
   Once someone has joined, their link carries their own key, and a person is only ever sent
   their own hand.
 - `store.py` keeps those documents: in memory when run locally, in a DynamoDB table when
@@ -40,8 +51,7 @@ game on the same engine as the simulations.
 TRACKER_TOKEN=dev uv run python tracker/local.py
 ```
 
-Then open <http://localhost:8000/dev/> for the tracker or <http://localhost:8000/dev/play/>
-for the online game. No AWS account is needed.
+Then open <http://localhost:8000/dev/>. No AWS account is needed.
 
 ## Deploy
 
@@ -63,10 +73,10 @@ Create a Lambda function from the zip with:
 
 The function URL needs two resource-policy statements for public access:
 `lambda:InvokeFunctionUrl` (with `FunctionUrlAuthType` `NONE`) and `lambda:InvokeFunction`
-(with `InvokedViaFunctionUrl`). The page is then at
+(with `InvokedViaFunctionUrl`). The site is then at
 `https://<url-id>.lambda-url.<region>.on.aws/<TRACKER_TOKEN>/`.
 
-The online game also needs a DynamoDB table with a string partition key `id`, on-demand
+The online games also need a DynamoDB table with a string partition key `id`, on-demand
 billing, and time-to-live on the `expires` attribute so finished games delete themselves
 after two weeks. The function's role needs `dynamodb:GetItem` and `dynamodb:PutItem` on it.
 

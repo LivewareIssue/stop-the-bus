@@ -24,14 +24,46 @@ def advise(body: object) -> tuple[int, dict[str, Any]]:
     return response["statusCode"], json.loads(response["body"])
 
 
-def test_page_is_served_only_with_the_token() -> None:
-    assert request("GET", "/test-token/")["statusCode"] == 200
-    assert request("GET", "/test-token/")["headers"]["content-type"].startswith("text/html")
-    assert request("GET", "/test-token")["statusCode"] == 308
+def test_pages_are_served_only_with_the_token() -> None:
+    for folder in ("", "play/", "trumps/", "tracker/"):
+        page = request("GET", f"/test-token/{folder}")
+        assert page["statusCode"] == 200, folder
+        assert page["headers"]["content-type"].startswith("text/html")
+        assert request("GET", f"/wrong-token/{folder}")["statusCode"] == 404
+
+    # A page asked for without its trailing slash is sent to the folder
+    assert request("GET", "/test-token")["headers"]["location"] == "/test-token/"
+    assert request("GET", "/test-token/trumps")["headers"]["location"] == "/test-token/trumps/"
+
     assert request("GET", "/")["statusCode"] == 404
-    assert request("GET", "/wrong-token/")["statusCode"] == 404
     assert request("POST", "/wrong-token/api/advise", {})["statusCode"] == 404
     assert request("GET", "/test-token/api/advise")["statusCode"] == 404
+    assert request("GET", "/test-token/nothing/")["statusCode"] == 404
+
+
+def test_shared_files_are_served_with_their_types() -> None:
+    css = request("GET", "/test-token/assets/site.css")
+    script = request("GET", "/test-token/assets/room.js")
+
+    assert css["statusCode"] == 200 and css["headers"]["content-type"].startswith("text/css")
+    assert script["statusCode"] == 200
+    assert script["headers"]["content-type"].startswith("text/javascript")
+    assert request("GET", "/wrong-token/assets/room.js")["statusCode"] == 404
+    assert request("GET", "/test-token/assets/handler.py")["statusCode"] == 404
+
+
+def test_every_page_links_only_to_files_that_exist() -> None:
+    import re
+
+    for folder in ("", "play/", "trumps/", "tracker/"):
+        page = request("GET", f"/test-token/{folder}")["body"]
+        for link in re.findall(r'(?:href|src)="([^"#:]+)"', page):
+            parts = [part for part in f"test-token/{folder}{link}".split("/") if part != "."]
+            while ".." in parts:
+                index = parts.index("..")
+                del parts[index - 1 : index + 1]
+            target = "/" + "/".join(parts)
+            assert request("GET", target)["statusCode"] == 200, f"{folder or 'home'} -> {link}"
 
 
 @pytest.mark.parametrize(

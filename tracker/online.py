@@ -13,29 +13,27 @@ hand.
 
 import copy
 import secrets
-import time
 from collections import deque
 from typing import Any
+
+import rooms
+from rooms import HOST, Doc, GameError
 
 from stop_the_bus.Card import Card, Rank, Suit
 from stop_the_bus.Game import Game, Round
 from stop_the_bus.Hand import Hand, hand_value, is_prile
 from stop_the_bus.SimpleAgent import SimpleAgent
 
-type Doc = dict[str, Any]
-
+KIND: str = "stopbus"
 MIN_PLAYERS: int = 2
 # 3 cards each and one extra leaves at least half the pack to draw from
 MAX_PLAYERS: int = 8
-HOST: int = 0
 
 MIN_LIVES: int = 1
 MAX_LIVES: int = 9
-MAX_NAME_LENGTH: int = 14
 MAX_RECORDED_DECISIONS: int = 600
 # Agents always finish their turn, but never loop forever on a corrupt document
 MAX_BOT_TURNS_PER_REQUEST: int = 400
-GAME_LIFETIME_SECONDS: int = 14 * 24 * 60 * 60
 
 RANKS: dict[str, Rank] = {
     "A": Rank.Ace,
@@ -62,10 +60,6 @@ RANK_CODES: dict[Rank, str] = {rank: code for code, rank in RANKS.items()}
 SUIT_CODES: dict[Suit, str] = {suit: code for code, suit in SUITS.items()}
 
 
-class GameError(ValueError):
-    """A request that cannot be applied to the game as it stands."""
-
-
 def parse_card(code: object) -> Card:
     """Parse a card written as rank then suit letter, e.g. "10S" or "AH"."""
     if not isinstance(code, str) or code[:-1] not in RANKS or code[-1:] not in SUITS:
@@ -79,12 +73,6 @@ def card_code(card: Card) -> str:
 
 def codes(cards: Any) -> list[str]:
     return [card_code(card) for card in cards]
-
-
-def clean_name(name: object, fallback: str) -> str:
-    if not isinstance(name, str):
-        return fallback
-    return " ".join(name.split())[:MAX_NAME_LENGTH] or fallback
 
 
 # --- turning the engine's objects into JSON and back ---
@@ -160,34 +148,18 @@ def upgrade(doc: Doc) -> None:
             doc["stopper"] = event["p"]
 
 
-# --- the waiting room ---
+# --- starting ---
 
 
-def check_bots(bots: object, people: int) -> int:
-    if not isinstance(bots, int) or isinstance(bots, bool) or bots < 0:
-        raise GameError("The number of agents must be a whole number")
-    if people + bots > MAX_PLAYERS:
-        raise GameError(f"A game can have at most {MAX_PLAYERS} players")
-    return bots
-
-
-def new_game(host_name: object, lives: object, bots: object) -> Doc:
+def new_game(settings: Doc) -> Doc:
+    """A new waiting room for a game of Stop the Bus."""
+    lives: object = settings.get("lives", 5)
     if not isinstance(lives, int) or isinstance(lives, bool) or not MIN_LIVES <= lives <= MAX_LIVES:
         raise GameError(f"Starting lives must be between {MIN_LIVES} and {MAX_LIVES}")
 
-    now: int = int(time.time())
-    return {
-        "id": secrets.token_urlsafe(9),
-        "version": 0,
-        "created": now,
-        "expires": now + GAME_LIFETIME_SECONDS,
-        "phase": "lobby",
-        # Anyone with this code can take a place until the host deals
-        "join": secrets.token_urlsafe(9),
-        "people": [{"name": clean_name(host_name, "Player 1"), "key": secrets.token_urlsafe(12)}],
-        "bots": check_bots(bots, 1),
+    doc: Doc = rooms.new_room(KIND, settings.get("name"), settings.get("bots", 2), MAX_PLAYERS)
+    return doc | {
         "starting_lives": lives,
-        "seats": [],
         "game": None,
         "round": None,
         "round_number": 0,
@@ -197,82 +169,14 @@ def new_game(host_name: object, lives: object, bots: object) -> Doc:
         "drawn": None,
         "showdown": None,
         "winner": None,
-        "games_played": 0,
-        # Decisions made during the current request. The caller files them away separately,
-        # so the game document stays small however long people play.
-        "record": [],
-        "decisions": 0,
     }
-
-
-def person_of(doc: Doc, key: object) -> int:
-    for person, info in enumerate(doc["people"]):
-        if isinstance(key, str) and secrets.compare_digest(
-            info["key"].encode("utf-8"), key.encode("utf-8")
-        ):
-            return person
-    raise GameError("That link is not for this game")
-
-
-def join_game(doc: Doc, code: object, name: object) -> str:
-    """Take a place in the waiting room. Returns the new person's own key."""
-    if not isinstance(code, str) or not secrets.compare_digest(
-        doc["join"].encode("utf-8"), code.encode("utf-8")
-    ):
-        raise GameError("That link is not for this game")
-    if doc["phase"] != "lobby":
-        raise GameError("That game has already started")
-    if len(doc["people"]) + doc["bots"] >= MAX_PLAYERS:
-        raise GameError("That game is full")
-
-    taken: set[str] = {info["name"] for info in doc["people"]}
-    wanted: str = clean_name(name, f"Player {len(doc['people']) + 1}")
-    chosen: str = wanted
-    suffix: int = 2
-    while chosen in taken:
-        chosen = f"{wanted[: MAX_NAME_LENGTH - 2]} {suffix}"
-        suffix += 1
-
-    key: str = secrets.token_urlsafe(12)
-    doc["people"].append({"name": chosen, "key": key})
-    return key
-
-
-def set_bots(doc: Doc, person: int, bots: object) -> None:
-    if doc["phase"] != "lobby":
-        raise GameError("That game has already started")
-    if person != HOST:
-        raise GameError("Only the host can change the agents")
-    doc["bots"] = check_bots(bots, len(doc["people"]))
 
 
 def start(doc: Doc, person: int) -> None:
     """Seat everyone and deal the first round. Asking twice deals once."""
     if doc["phase"] != "lobby":
         return
-    if person != HOST:
-        raise GameError("Only the host can start the game")
-
-    people: int = len(doc["people"])
-    bots: int = doc["bots"]
-    if people + bots < MIN_PLAYERS:
-        raise GameError(
-            "A game needs at least 2 players. Add an agent or wait for someone to join."
-        )
-
-    # Spread the agents evenly between the people, with the host in the first seat
-    order: list[tuple[float, int, int]] = sorted(
-        [(index / people, 0, index) for index in range(people)]
-        + [((index + 0.5) / bots, 1, index) for index in range(bots)]
-    )
-    doc["seats"] = []
-    for _, is_bot, index in order:
-        if is_bot:
-            doc["seats"].append({"name": f"Agent {chr(ord('A') + index)}", "kind": "bot"})
-        else:
-            doc["people"][index]["seat"] = len(doc["seats"])
-            doc["seats"].append({"name": doc["people"][index]["name"], "kind": "human"})
-
+    rooms.seat_everyone(doc, person, MIN_PLAYERS)
     deal_game(doc)
 
 
@@ -502,6 +406,10 @@ def next_round(doc: Doc, round_number: object) -> None:
     deal_round(doc, game)
 
 
+def advance(doc: Doc, request: Doc) -> None:
+    next_round(doc, request.get("round_number"))
+
+
 def play_again(doc: Doc, games_played: object) -> None:
     """Start a fresh game with the same players. Asking twice starts one game."""
     if doc["phase"] != "game_over" or games_played != doc["games_played"]:
@@ -512,25 +420,11 @@ def play_again(doc: Doc, games_played: object) -> None:
 # --- what one person is allowed to see ---
 
 
-def lobby_view(doc: Doc, person: int) -> Doc:
-    return {
-        "id": doc["id"],
-        "version": doc["version"],
-        "phase": "lobby",
-        "you": person,
-        "host": person == HOST,
-        "people": [info["name"] for info in doc["people"]],
-        "bots": doc["bots"],
-        "starting_lives": doc["starting_lives"],
-        "max_players": MAX_PLAYERS,
-        "min_players": MIN_PLAYERS,
-        "join": doc["join"],
-    }
-
-
 def view(doc: Doc, person: int) -> Doc:
     if doc["phase"] == "lobby":
-        return lobby_view(doc, person)
+        return rooms.lobby_view(doc, person, MIN_PLAYERS, MAX_PLAYERS) | {
+            "starting_lives": doc["starting_lives"]
+        }
 
     seat: int = doc["people"][person]["seat"]
     game, round = load_engine(doc)
@@ -559,6 +453,7 @@ def view(doc: Doc, person: int) -> Doc:
     current: int | None = round.current_player if round else None
     return {
         "id": doc["id"],
+        "kind": KIND,
         "version": doc["version"],
         "you": seat,
         "host": person == HOST,

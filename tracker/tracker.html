@@ -250,7 +250,7 @@ function ensureAdvice(d) {
   if (key === advice.key) return;
   advice = { key, data: null, error: null };
   if (!request) return;
-  fetch(new URL("api/advise", location.href), { method: "POST", headers: { "content-type": "application/json" }, body: key })
+  fetch(new URL("../api/advise", location.href), { method: "POST", headers: { "content-type": "application/json" }, body: key })
     .then(r => r.json().then(body => { if (!r.ok) throw new Error(body.error || "Request failed"); return body; }))
     .then(data => {
       if (advice.key !== key) return;
@@ -503,6 +503,7 @@ function renderMenu(actions) {
     if (!confirmNew) { confirmNew = true; render(); return; }
     game = null; dealt = []; livesDraft = null; menuOpen = false; confirmNew = false; advice = { key: null, data: null, error: null }; afterChange();
   }, !game));
+  box.append(button("btn", "All games", () => { location.href = "../"; }));
   box.append(button("btn quiet", "Close", () => { menuOpen = false; confirmNew = false; copied = ""; render(); }));
   actions.append(box);
 }

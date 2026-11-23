@@ -2,7 +2,7 @@
 
     TRACKER_TOKEN=dev uv run python tracker/local.py [port]
 
-Then open http://localhost:8000/dev/
+Then open http://localhost:8000/dev/ for the list of games.
 """
 
 import json

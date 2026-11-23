@@ -386,6 +386,37 @@ def test_games_saved_by_the_first_version_carry_on(fresh_store: MemoryStore) -> 
         assert "people" in fresh_store.get(game) and "log" not in fresh_store.get(game)
 
 
+def test_a_game_saved_before_the_site_had_other_games_plays_on(fresh_store: MemoryStore) -> None:
+    """The fixture is a game in mid-round, saved by the version that only knew Stop the Bus,
+    with what each player was shown at the time."""
+    fixture = json.loads(
+        (Path(__file__).parent / "fixtures" / "stopbus_saved_game.json").read_text()
+    )
+    saved, keys = fixture["game"], fixture["keys"]
+    assert "kind" not in saved
+    fresh_store.items[saved["id"]] = json.dumps(saved)
+
+    for key in keys:
+        view = state(saved["id"], key)
+        assert view.pop("kind") == "stopbus"
+        assert view == fixture["views"][key]
+    assert json.loads(fresh_store.items[saved["id"]]) == saved, "looking does not change it"
+
+    seats = seat_keys(saved["id"], keys)
+    view = state(saved["id"], keys[0])
+    mine = state(saved["id"], seats[view["current"]])
+    action: dict[str, Any] = (
+        {"type": "draw", "source": "deck"}
+        if mine["phase"] == "draw"
+        else {"type": "discard", "card": mine["hand"][0]}
+        if mine["phase"] == "discard"
+        else {"type": "stop", "stop": False}
+    )
+    request = {"op": "act", "game": saved["id"], "key": seats[view["current"]]}
+    after = ok(request | {"version": mine["version"], "action": action})["view"]
+    assert after["version"] == mine["version"] + 1 and after["round_number"] >= view["round_number"]
+
+
 class FakeDynamo:
     """Just enough of the DynamoDB client to exercise DynamoStore's requests."""
 
@@ -425,7 +456,7 @@ class FakeDynamo:
 
 def test_dynamo_store_round_trips_and_guards_versions() -> None:
     store = DynamoStore("games", client=FakeDynamo())
-    doc = online.new_game("Ann", 3, 2)
+    doc = online.new_game({"name": "Ann", "lives": 3, "bots": 2})
 
     assert store.get(doc["id"]) is None
     store.create(doc)

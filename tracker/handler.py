@@ -1,14 +1,16 @@
-"""AWS Lambda handler for the Stop the Bus pages.
+"""AWS Lambda handler for the card games site.
 
-Two pages share it:
+It serves a home page, the online games, and the Stop the Bus table tracker:
 
-- the tracker (`index.html`), for following a real game. Its endpoint `api/advise` asks the
-  rules-based SimpleAgent what it would do with a hand and keeps no state.
-- the online game (`play.html`), where any mix of people and agents play each other. Its
-  endpoint `api/game` runs the game on the server and keeps it in a store between requests.
+- `home.html` lists the games and the games this phone has taken part in.
+- `play.html` (Stop the Bus) and `trumps.html` (Trumps) are online games for any mix of
+  people and agents. They share a stylesheet and the waiting-room code in `room.js`. Their
+  endpoint `api/game` runs each game on the server and keeps it in a store between requests.
+- `tracker.html` is for following a real game of Stop the Bus. Its endpoint `api/advise` asks
+  the rules-based SimpleAgent what it would do with a hand and keeps no state.
 
 Every request must start with the secret path segment in TRACKER_TOKEN, so the function URL
-on its own is not enough to reach either page.
+on its own is not enough to reach any of it.
 """
 
 import base64
@@ -20,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 import online
+import rooms
+import trumps
 from store import Store, default_store
 
 from stop_the_bus.Card import Card, Rank, Suit
@@ -28,8 +32,24 @@ from stop_the_bus.Hand import Hand, hand_value
 from stop_the_bus.SimpleAgent import SimpleAgent
 
 TOKEN: str = os.environ.get("TRACKER_TOKEN", "")
-INDEX_HTML: str = (Path(__file__).parent / "index.html").read_text(encoding="utf-8")
-PLAY_HTML: str = (Path(__file__).parent / "play.html").read_text(encoding="utf-8")
+HERE: Path = Path(__file__).parent
+HTML: str = "text/html; charset=utf-8"
+
+# Pages, by the folder each is served from. "" is the home page.
+PAGES: dict[str, str] = {
+    "": (HERE / "home.html").read_text(encoding="utf-8"),
+    "play": (HERE / "play.html").read_text(encoding="utf-8"),
+    "trumps": (HERE / "trumps.html").read_text(encoding="utf-8"),
+    "tracker": (HERE / "tracker.html").read_text(encoding="utf-8"),
+}
+# Files the pages load, with their content types
+ASSETS: dict[str, tuple[str, str]] = {
+    "assets/site.css": ((HERE / "site.css").read_text(encoding="utf-8"), "text/css; charset=utf-8"),
+    "assets/room.js": (
+        (HERE / "room.js").read_text(encoding="utf-8"),
+        "text/javascript; charset=utf-8",
+    ),
+}
 STORE: Store = default_store()
 
 RANKS: dict[str, Rank] = {
@@ -144,6 +164,9 @@ def advise(payload: object) -> dict[str, Any]:
 
 SAVE_ATTEMPTS: int = 4
 
+# The games the site can host. Each module runs one kind of game on a room's document.
+GAMES: dict[str, Any] = {online.KIND: online, trumps.KIND: trumps}
+
 
 def game_api(payload: object) -> dict[str, Any]:
     """Create, join, read or act on an online game. Returns what the asking person may see."""
@@ -152,14 +175,15 @@ def game_api(payload: object) -> dict[str, Any]:
 
     op: object = payload.get("op")
     if op == "create":
-        created: online.Doc = online.new_game(
-            payload.get("name"), payload.get("lives", 5), payload.get("bots", 2)
-        )
+        kind: object = payload.get("kind", online.KIND)
+        if kind not in GAMES:
+            raise ValueError("Unknown game")
+        created: rooms.Doc = GAMES[kind].new_game(payload)
         STORE.create(created)
         return {
             "game": created["id"],
-            "key": created["people"][online.HOST]["key"],
-            "view": online.view(created, online.HOST),
+            "key": created["people"][rooms.HOST]["key"],
+            "view": GAMES[kind].view(created, rooms.HOST),
         }
 
     game_id: object = payload.get("game")
@@ -168,59 +192,64 @@ def game_api(payload: object) -> dict[str, Any]:
 
     # If someone else saves first, look at the game again and reapply the request
     for _ in range(SAVE_ATTEMPTS):
-        doc: online.Doc | None = STORE.get(game_id)
+        doc: rooms.Doc | None = STORE.get(game_id)
         if doc is None:
             raise ValueError("That game does not exist. It may have expired.")
-        online.upgrade(doc)
+
+        # Games saved before the site hosted more than one game are Stop the Bus
+        game: Any = GAMES[doc.get("kind", online.KIND)]
+        game.upgrade(doc)
 
         before: str = json.dumps(doc, sort_keys=True)
         result: dict[str, Any] = {}
         if op == "join":
-            result["key"] = online.join_game(doc, payload.get("code"), payload.get("name"))
+            result["key"] = rooms.join_room(
+                doc, payload.get("code"), payload.get("name"), game.MAX_PLAYERS
+            )
             person: int = len(doc["people"]) - 1
             result["game"] = doc["id"]
         else:
-            person = online.person_of(doc, payload.get("key"))
+            person = rooms.person_of(doc, payload.get("key"))
 
         if op == "state":
             if payload.get("version") == doc["version"]:
                 return {"unchanged": True}
-            return {"view": online.view(doc, person)}
+            return {"view": game.view(doc, person)}
 
         match op:
             case "join":
                 pass
             case "bots":
-                online.set_bots(doc, person, payload.get("bots"))
+                rooms.set_bots(doc, person, payload.get("bots"), game.MAX_PLAYERS)
             case "start":
-                online.start(doc, person)
+                game.start(doc, person)
             case "act":
                 if payload.get("version") != doc["version"]:
                     # The table moved on since this person last looked: show them, don't guess
-                    return {"view": online.view(doc, person), "conflict": True}
-                online.act(doc, person, payload.get("action"))
+                    return {"view": game.view(doc, person), "conflict": True}
+                game.act(doc, person, payload.get("action"))
             case "next":
-                online.next_round(doc, payload.get("round_number"))
+                game.advance(doc, payload)
             case "again":
-                online.play_again(doc, payload.get("games_played"))
+                game.play_again(doc, payload.get("games_played"))
             case _:
                 raise ValueError("Unknown request")
 
         # Decisions made in this request are filed separately, so the game document stays small
-        decisions: list[online.Doc] = doc["record"]
+        decisions: list[rooms.Doc] = doc["record"]
         first_sequence: int = doc["decisions"]
         doc["record"] = []
         doc["decisions"] = first_sequence + len(decisions)
 
         if json.dumps(doc, sort_keys=True) == before:
-            return result | {"view": online.view(doc, person)}
+            return result | {"view": game.view(doc, person)}
 
         expected: int = doc["version"]
         doc["version"] = expected + 1
         if STORE.update(doc, expected):
             for offset, decision in enumerate(decisions):
                 STORE.log(doc["id"], first_sequence + offset, decision, doc["expires"])
-            return result | {"view": online.view(doc, person)}
+            return result | {"view": game.view(doc, person)}
 
     raise ValueError("The game is busy. Try again.")
 
@@ -257,15 +286,15 @@ def handler(event: dict[str, Any], context: object = None) -> dict[str, Any]:
 
     route: str = "/".join(segments[1:])
 
-    if method == "GET" and route == "":
+    if method == "GET" and route in PAGES:
+        # Pages are folders, so that the links between them can be relative
         if not path.endswith("/"):
-            return respond(308, "", "text/plain", location=f"/{TOKEN}/")
-        return respond(200, INDEX_HTML, "text/html; charset=utf-8")
+            return respond(308, "", "text/plain", location=f"/{TOKEN}/{route}/".replace("//", "/"))
+        return respond(200, PAGES[route], HTML)
 
-    if method == "GET" and route == "play":
-        if not path.endswith("/"):
-            return respond(308, "", "text/plain", location=f"/{TOKEN}/play/")
-        return respond(200, PLAY_HTML, "text/html; charset=utf-8")
+    if method == "GET" and route in ASSETS:
+        body, content_type = ASSETS[route]
+        return respond(200, body, content_type)
 
     if method == "POST" and route in ("api/advise", "api/game"):
         raw: str = event.get("body") or ""
