@@ -338,6 +338,54 @@ def test_two_people_joining_at_once_both_get_in(
     assert bob["view"]["you"] == 2 and state(game, bob["key"])["you"] == 2
 
 
+def test_games_saved_by_the_first_version_carry_on(fresh_store: MemoryStore) -> None:
+    game, keys = table(2, 2)
+    seats = seat_keys(game, keys)
+    for _ in range(3):  # play a little, so there are moves to carry over
+        view = state(game, keys[0])
+        mine = state(game, seats[view["current"]])
+        action: dict[str, Any] = (
+            {"type": "draw", "source": "deck"}
+            if mine["phase"] == "draw"
+            else {"type": "discard", "card": mine["hand"][0]}
+            if mine["phase"] == "discard"
+            else {"type": "stop", "stop": False}
+        )
+        request = {"op": "act", "game": game, "key": seats[view["current"]]}
+        ok(request | {"version": mine["version"], "action": action})
+    expected = {key: state(game, key) for key in keys}
+
+    # Rewrite the saved game the way the first version stored it
+    doc = fresh_store.get(game)
+    old_log: list[dict[str, Any]] = []
+    for seat, move in sorted(doc["moves"].items()):
+        if move["source"] is not None:
+            draw = {"p": int(seat), "a": "draw", "src": move["source"]}
+            old_log.append(draw | ({"card": move["took"]} if move["took"] else {}))
+        if move["threw"] is not None:
+            old_log.append({"p": int(seat), "a": "discard", "card": move["threw"]})
+    if doc["stopper"] is not None:
+        old_log.append({"p": doc["stopper"], "a": "stop"})
+    by_seat = {person["seat"]: person for person in doc["people"]}
+    doc["seats"] = [
+        info | {"joined": True} | ({"key": by_seat[seat]["key"]} if seat in by_seat else {})
+        for seat, info in enumerate(doc["seats"])
+    ]
+    doc["log"] = old_log
+    for field in ("people", "bots", "join", "moves", "stopper"):
+        del doc[field]
+    fresh_store.items[game] = json.dumps(doc)
+
+    assert {key: state(game, key) for key in keys} == expected
+    # ...and the upgraded game can be played on and saved
+    view = state(game, keys[0])
+    mine = state(game, seats[view["current"]])
+    if mine["phase"] == "draw":
+        request = {"op": "act", "game": game, "key": seats[view["current"]]}
+        ok(request | {"version": mine["version"], "action": {"type": "draw", "source": "deck"}})
+        assert "people" in fresh_store.get(game) and "log" not in fresh_store.get(game)
+
+
 class FakeDynamo:
     """Just enough of the DynamoDB client to exercise DynamoStore's requests."""
 

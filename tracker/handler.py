@@ -171,8 +171,7 @@ def game_api(payload: object) -> dict[str, Any]:
         doc: online.Doc | None = STORE.get(game_id)
         if doc is None:
             raise ValueError("That game does not exist. It may have expired.")
-        if "people" not in doc:
-            raise ValueError("That game was made with an older version. Please start a new one.")
+        online.upgrade(doc)
 
         before: str = json.dumps(doc, sort_keys=True)
         result: dict[str, Any] = {}

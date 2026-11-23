@@ -133,6 +133,33 @@ def save_engine(doc: Doc, game: Game, round: Round | None) -> None:
     doc["round"] = None if round is None else dump_round(round)
 
 
+def upgrade(doc: Doc) -> None:
+    """Bring a game saved by the first version, which always had two people and two agents and
+    kept every move of the round, into the current shape. Does nothing to a current game."""
+    if "people" in doc:
+        return
+
+    doc["people"] = [
+        {"name": info["name"], "key": info["key"], "seat": seat}
+        for seat, info in enumerate(doc["seats"])
+        if info["kind"] == "human"
+    ]
+    doc["bots"] = sum(1 for info in doc["seats"] if info["kind"] == "bot")
+    doc["seats"] = [{"name": info["name"], "kind": info["kind"]} for info in doc["seats"]]
+    doc["join"] = secrets.token_urlsafe(9)
+
+    doc["moves"] = {}
+    doc["stopper"] = None
+    for event in doc.pop("log"):
+        if event["a"] == "draw":
+            took: str | None = event.get("card")
+            note_draw(doc, event["p"], event["src"], None if took is None else parse_card(took))
+        elif event["a"] == "discard":
+            note_discard(doc, event["p"], parse_card(event["card"]))
+        else:
+            doc["stopper"] = event["p"]
+
+
 # --- the waiting room ---
 
 
