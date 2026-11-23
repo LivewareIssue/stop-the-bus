@@ -587,6 +587,8 @@ def test_end_round_handles_tie_without_prile() -> None:
     assert game.lives == expected_lives
 
 
+# As above: the first torch call in a cold process can exceed the 200ms deadline
+@settings(deadline=None)
 @given(hand())
 def test_hand_encoding_roundtrip(hand: Hand) -> None:
     tensor: torch.Tensor = encode_hand(hand)
