@@ -8,6 +8,10 @@ what they threw, and whether they stopped the bus. On your turn the agent says w
 take the top discard, which card to throw, and whether to stop the bus. The page works out
 whose turn it is, which cards opponents are known to hold, and when the round ends.
 
+There is also an online game at `play/` under the same address: two people, each on their
+own phone, play against two `SimpleAgent` players. One person creates the game and sends the
+other a link. The server deals and runs the game on the same engine as the simulations.
+
 ## How it works
 
 - `handler.py` is an AWS Lambda handler. It serves `index.html` and one endpoint,
@@ -17,6 +21,15 @@ whose turn it is, which cards opponents are known to hold, and when the round en
   including what the agent advised at each step and what you actually did.
 - Every URL starts with a secret path segment, set in the `TRACKER_TOKEN` environment
   variable. Requests without it get a 404.
+- `online.py` runs the online game. A game is one small JSON document; each request loads
+  it, applies one move, lets the agents play until a person is needed again, and saves it.
+  Each person's link carries their own key, and a person is only ever sent their own hand.
+- `store.py` keeps those documents: in memory when run locally, in a DynamoDB table when
+  `GAME_TABLE` is set. A version number on each save stops two simultaneous moves
+  overwriting each other.
+- Every decision a person makes online is filed beside what the agent would have done with
+  the same hand, as separate small items next to the game. That is calibration data from
+  real play, with its full context.
 
 ## Run it locally
 
@@ -24,7 +37,8 @@ whose turn it is, which cards opponents are known to hold, and when the round en
 TRACKER_TOKEN=dev uv run python tracker/local.py
 ```
 
-Then open <http://localhost:8000/dev/>. No AWS account is needed.
+Then open <http://localhost:8000/dev/> for the tracker or <http://localhost:8000/dev/play/>
+for the online game. No AWS account is needed.
 
 ## Deploy
 
@@ -40,6 +54,7 @@ Create a Lambda function from the zip with:
 | Handler | `handler.handler` |
 | Memory / timeout | 256 MB / 5 s |
 | Environment | `TRACKER_TOKEN` set to a long random string |
+| | `GAME_TABLE` set to the DynamoDB table's name (online game only) |
 | Reserved concurrency | 2 |
 | Function URL | Auth type `NONE` |
 
@@ -48,9 +63,14 @@ The function URL needs two resource-policy statements for public access:
 (with `InvokedViaFunctionUrl`). The page is then at
 `https://<url-id>.lambda-url.<region>.on.aws/<TRACKER_TOKEN>/`.
 
+The online game also needs a DynamoDB table with a string partition key `id`, on-demand
+billing, and time-to-live on the `expires` attribute so finished games delete themselves
+after two weeks. The function's role needs `dynamodb:GetItem` and `dynamodb:PutItem` on it.
+
 ## Cost
 
-There is nothing that runs while idle: no API Gateway, database, bucket or server. Lambda
+Nothing runs while idle: no API Gateway, bucket or server, and the table is billed per
+request with no standing charge. Lambda
 bills per request and per millisecond, and one person's use sits far inside the monthly
 free allowance (1 million requests and 400,000 GB-seconds).
 
@@ -59,4 +79,5 @@ cannot fan out, and a short log retention so logs do not accumulate.
 
 ## Remove it
 
-Delete the function (which removes its URL), its log group, and its IAM role.
+Delete the function (which removes its URL), its log group, its IAM role, and the games
+table.

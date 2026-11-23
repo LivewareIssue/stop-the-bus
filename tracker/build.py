@@ -18,8 +18,8 @@ AGENT_MODULES: tuple[str, ...] = ("Card", "Datalog", "Deck", "Game", "Hand", "Si
 def build(output: Path) -> Path:
     output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as package:
-        package.write(ROOT / "tracker" / "handler.py", "handler.py")
-        package.write(ROOT / "tracker" / "index.html", "index.html")
+        for name in ("handler.py", "online.py", "store.py", "index.html", "play.html"):
+            package.write(ROOT / "tracker" / name, name)
         package.writestr("stop_the_bus/__init__.py", "")
         for module in AGENT_MODULES:
             package.write(
