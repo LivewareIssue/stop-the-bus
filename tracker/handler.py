@@ -4,8 +4,8 @@ Two pages share it:
 
 - the tracker (`index.html`), for following a real game. Its endpoint `api/advise` asks the
   rules-based SimpleAgent what it would do with a hand and keeps no state.
-- the online game (`play.html`), where two people play two agents. Its endpoint `api/game`
-  runs the game on the server and keeps it in a store between requests.
+- the online game (`play.html`), where any mix of people and agents play each other. Its
+  endpoint `api/game` runs the game on the server and keeps it in a store between requests.
 
 Every request must start with the secret path segment in TRACKER_TOKEN, so the function URL
 on its own is not enough to reach either page.
@@ -142,66 +142,88 @@ def advise(payload: object) -> dict[str, Any]:
             raise ValueError("Expected 'phase' to be 'draw', 'discard' or 'stop'")
 
 
+SAVE_ATTEMPTS: int = 4
+
+
 def game_api(payload: object) -> dict[str, Any]:
-    """Create, read or act on an online game. Returns what the asking person may see."""
+    """Create, join, read or act on an online game. Returns what the asking person may see."""
     if not isinstance(payload, dict):
         raise ValueError("Expected a JSON object")
 
     op: object = payload.get("op")
     if op == "create":
-        created: online.Doc = online.new_game(payload.get("name"), payload.get("lives", 5))
+        created: online.Doc = online.new_game(
+            payload.get("name"), payload.get("lives", 5), payload.get("bots", 2)
+        )
         STORE.create(created)
         return {
             "game": created["id"],
-            "key": created["seats"][online.HOST_SEAT]["key"],
-            "view": online.view(created, online.HOST_SEAT),
+            "key": created["people"][online.HOST]["key"],
+            "view": online.view(created, online.HOST),
         }
 
     game_id: object = payload.get("game")
-    doc: online.Doc | None = STORE.get(game_id) if isinstance(game_id, str) and game_id else None
-    if doc is None:
+    if not isinstance(game_id, str) or not game_id:
         raise ValueError("That game does not exist. It may have expired.")
 
-    seat: int = online.seat_of(doc, payload.get("key"))
+    # If someone else saves first, look at the game again and reapply the request
+    for _ in range(SAVE_ATTEMPTS):
+        doc: online.Doc | None = STORE.get(game_id)
+        if doc is None:
+            raise ValueError("That game does not exist. It may have expired.")
+        if "people" not in doc:
+            raise ValueError("That game was made with an older version. Please start a new one.")
 
-    if op == "state":
-        if payload.get("version") == doc["version"]:
-            return {"unchanged": True}
-        return {"view": online.view(doc, seat)}
+        before: str = json.dumps(doc, sort_keys=True)
+        result: dict[str, Any] = {}
+        if op == "join":
+            result["key"] = online.join_game(doc, payload.get("code"), payload.get("name"))
+            person: int = len(doc["people"]) - 1
+            result["game"] = doc["id"]
+        else:
+            person = online.person_of(doc, payload.get("key"))
 
-    before: str = json.dumps(doc, sort_keys=True)
-    match op:
-        case "join":
-            online.join(doc, seat, payload.get("name"))
-        case "act":
-            online.act(doc, seat, payload.get("action"))
-        case "next":
-            online.next_round(doc, payload.get("round_number"))
-        case "again":
-            online.play_again(doc, payload.get("games_played"))
-        case _:
-            raise ValueError("Unknown request")
+        if op == "state":
+            if payload.get("version") == doc["version"]:
+                return {"unchanged": True}
+            return {"view": online.view(doc, person)}
 
-    # Decisions made in this request are filed separately, so the game document stays small
-    decisions: list[online.Doc] = doc["record"]
-    first_sequence: int = doc["decisions"]
-    doc["record"] = []
-    doc["decisions"] = first_sequence + len(decisions)
+        match op:
+            case "join":
+                pass
+            case "bots":
+                online.set_bots(doc, person, payload.get("bots"))
+            case "start":
+                online.start(doc, person)
+            case "act":
+                if payload.get("version") != doc["version"]:
+                    # The table moved on since this person last looked: show them, don't guess
+                    return {"view": online.view(doc, person), "conflict": True}
+                online.act(doc, person, payload.get("action"))
+            case "next":
+                online.next_round(doc, payload.get("round_number"))
+            case "again":
+                online.play_again(doc, payload.get("games_played"))
+            case _:
+                raise ValueError("Unknown request")
 
-    if json.dumps(doc, sort_keys=True) != before:
+        # Decisions made in this request are filed separately, so the game document stays small
+        decisions: list[online.Doc] = doc["record"]
+        first_sequence: int = doc["decisions"]
+        doc["record"] = []
+        doc["decisions"] = first_sequence + len(decisions)
+
+        if json.dumps(doc, sort_keys=True) == before:
+            return result | {"view": online.view(doc, person)}
+
         expected: int = doc["version"]
         doc["version"] = expected + 1
-        if not STORE.update(doc, expected):
-            # The other person got in first: show this person the game as it now stands
-            latest: online.Doc | None = STORE.get(doc["id"])
-            if latest is None:
-                raise ValueError("That game does not exist. It may have expired.")
-            return {"view": online.view(latest, seat), "conflict": True}
+        if STORE.update(doc, expected):
+            for offset, decision in enumerate(decisions):
+                STORE.log(doc["id"], first_sequence + offset, decision, doc["expires"])
+            return result | {"view": online.view(doc, person)}
 
-        for offset, decision in enumerate(decisions):
-            STORE.log(doc["id"], first_sequence + offset, decision, doc["expires"])
-
-    return {"view": online.view(doc, seat)}
+    raise ValueError("The game is busy. Try again.")
 
 
 def respond(status: int, body: str, content_type: str, **headers: str) -> dict[str, Any]:

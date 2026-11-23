@@ -1,12 +1,14 @@
-"""An online game of Stop the Bus for two people and two rules-based agents.
+"""An online game of Stop the Bus for any mix of people and rules-based agents.
 
 The game runs on the same engine as the simulations (`Game`, `Round`, `SimpleAgent`). Everything
 about a game lives in one JSON document, so the server needs no memory between requests: each
 request loads the document, rebuilds the engine objects, applies one action, lets the agents
 play until a person is needed again, and saves it back.
 
-People are identified by a secret key that is part of their link. A person only ever receives
-their own hand.
+A game starts as a waiting room. Whoever created it is the host; other people join through one
+shared link, the host chooses how many agents sit in, and then deals. From then on each person
+is identified by a secret key that is part of their own link, and only ever receives their own
+hand.
 """
 
 import copy
@@ -22,11 +24,10 @@ from stop_the_bus.SimpleAgent import SimpleAgent
 
 type Doc = dict[str, Any]
 
-# Seats in play order. People and agents alternate, so each person plays after an agent.
-SEAT_KINDS: tuple[str, ...] = ("human", "bot", "human", "bot")
-BOT_NAMES: tuple[str, ...] = ("Agent A", "Agent B")
-HOST_SEAT: int = 0
-GUEST_SEAT: int = 2
+MIN_PLAYERS: int = 2
+# 3 cards each and one extra leaves at least half the pack to draw from
+MAX_PLAYERS: int = 8
+HOST: int = 0
 
 MIN_LIVES: int = 1
 MAX_LIVES: int = 9
@@ -132,44 +133,123 @@ def save_engine(doc: Doc, game: Game, round: Round | None) -> None:
     doc["round"] = None if round is None else dump_round(round)
 
 
-# --- starting games and rounds ---
+# --- the waiting room ---
 
 
-def new_game(host_name: object, lives: object) -> Doc:
+def check_bots(bots: object, people: int) -> int:
+    if not isinstance(bots, int) or isinstance(bots, bool) or bots < 0:
+        raise GameError("The number of agents must be a whole number")
+    if people + bots > MAX_PLAYERS:
+        raise GameError(f"A game can have at most {MAX_PLAYERS} players")
+    return bots
+
+
+def new_game(host_name: object, lives: object, bots: object) -> Doc:
     if not isinstance(lives, int) or isinstance(lives, bool) or not MIN_LIVES <= lives <= MAX_LIVES:
         raise GameError(f"Starting lives must be between {MIN_LIVES} and {MAX_LIVES}")
 
-    bot_names = iter(BOT_NAMES)
-    seats: list[Doc] = []
-    for seat, kind in enumerate(SEAT_KINDS):
-        if kind == "bot":
-            seats.append({"name": next(bot_names), "kind": "bot", "joined": True})
-        else:
-            seats.append(
-                {
-                    "name": clean_name(host_name, "Player 1") if seat == HOST_SEAT else "Player 2",
-                    "kind": "human",
-                    "key": secrets.token_urlsafe(12),
-                    "joined": seat == HOST_SEAT,
-                }
-            )
-
     now: int = int(time.time())
-    doc: Doc = {
+    return {
         "id": secrets.token_urlsafe(9),
         "version": 0,
         "created": now,
         "expires": now + GAME_LIFETIME_SECONDS,
-        "seats": seats,
+        "phase": "lobby",
+        # Anyone with this code can take a place until the host deals
+        "join": secrets.token_urlsafe(9),
+        "people": [{"name": clean_name(host_name, "Player 1"), "key": secrets.token_urlsafe(12)}],
+        "bots": check_bots(bots, 1),
         "starting_lives": lives,
+        "seats": [],
+        "game": None,
+        "round": None,
+        "round_number": 0,
+        # Each player's latest visible move this round, and who stopped the bus
+        "moves": {},
+        "stopper": None,
+        "drawn": None,
+        "showdown": None,
+        "winner": None,
         "games_played": 0,
         # Decisions made during the current request. The caller files them away separately,
         # so the game document stays small however long people play.
         "record": [],
         "decisions": 0,
     }
+
+
+def person_of(doc: Doc, key: object) -> int:
+    for person, info in enumerate(doc["people"]):
+        if isinstance(key, str) and secrets.compare_digest(
+            info["key"].encode("utf-8"), key.encode("utf-8")
+        ):
+            return person
+    raise GameError("That link is not for this game")
+
+
+def join_game(doc: Doc, code: object, name: object) -> str:
+    """Take a place in the waiting room. Returns the new person's own key."""
+    if not isinstance(code, str) or not secrets.compare_digest(
+        doc["join"].encode("utf-8"), code.encode("utf-8")
+    ):
+        raise GameError("That link is not for this game")
+    if doc["phase"] != "lobby":
+        raise GameError("That game has already started")
+    if len(doc["people"]) + doc["bots"] >= MAX_PLAYERS:
+        raise GameError("That game is full")
+
+    taken: set[str] = {info["name"] for info in doc["people"]}
+    wanted: str = clean_name(name, f"Player {len(doc['people']) + 1}")
+    chosen: str = wanted
+    suffix: int = 2
+    while chosen in taken:
+        chosen = f"{wanted[: MAX_NAME_LENGTH - 2]} {suffix}"
+        suffix += 1
+
+    key: str = secrets.token_urlsafe(12)
+    doc["people"].append({"name": chosen, "key": key})
+    return key
+
+
+def set_bots(doc: Doc, person: int, bots: object) -> None:
+    if doc["phase"] != "lobby":
+        raise GameError("That game has already started")
+    if person != HOST:
+        raise GameError("Only the host can change the agents")
+    doc["bots"] = check_bots(bots, len(doc["people"]))
+
+
+def start(doc: Doc, person: int) -> None:
+    """Seat everyone and deal the first round. Asking twice deals once."""
+    if doc["phase"] != "lobby":
+        return
+    if person != HOST:
+        raise GameError("Only the host can start the game")
+
+    people: int = len(doc["people"])
+    bots: int = doc["bots"]
+    if people + bots < MIN_PLAYERS:
+        raise GameError(
+            "A game needs at least 2 players. Add an agent or wait for someone to join."
+        )
+
+    # Spread the agents evenly between the people, with the host in the first seat
+    order: list[tuple[float, int, int]] = sorted(
+        [(index / people, 0, index) for index in range(people)]
+        + [((index + 0.5) / bots, 1, index) for index in range(bots)]
+    )
+    doc["seats"] = []
+    for _, is_bot, index in order:
+        if is_bot:
+            doc["seats"].append({"name": f"Agent {chr(ord('A') + index)}", "kind": "bot"})
+        else:
+            doc["people"][index]["seat"] = len(doc["seats"])
+            doc["seats"].append({"name": doc["people"][index]["name"], "kind": "human"})
+
     deal_game(doc)
-    return doc
+
+
+# --- dealing ---
 
 
 def deal_game(doc: Doc) -> None:
@@ -185,23 +265,33 @@ def deal_game(doc: Doc) -> None:
 def deal_round(doc: Doc, game: Game) -> None:
     round: Round = game.start_round()
     doc["round_number"] += 1
-    doc["log"] = []
+    doc["moves"] = {}
+    doc["stopper"] = None
     doc["drawn"] = None
     doc["phase"] = "discard"  # The first player is dealt a fourth card and opens by throwing one
     play_bots(doc, game, round)
     save_engine(doc, game, round if doc["phase"] in ("draw", "discard", "stop") else None)
 
 
-def seat_of(doc: Doc, key: object) -> int:
-    for seat, info in enumerate(doc["seats"]):
-        if info["kind"] != "human" or not isinstance(key, str):
-            continue
-        if secrets.compare_digest(info["key"].encode("utf-8"), key.encode("utf-8")):
-            return seat
-    raise GameError("That link is not for this game")
-
-
 # --- playing ---
+
+
+def note_draw(doc: Doc, seat: int, source: str, card: Card | None = None) -> None:
+    """Remember what everyone saw: where a player drew from, and the card if it was face up."""
+    doc["moves"][str(seat)] = {
+        "source": source,
+        "took": None if card is None else card_code(card),
+        "threw": None,
+    }
+
+
+def note_discard(doc: Doc, seat: int, card: Card) -> None:
+    move: Doc | None = doc["moves"].get(str(seat))
+    if move is not None and move["threw"] is None:
+        move["threw"] = card_code(card)
+    else:
+        # No draw came first, so this is the opening throw of the round
+        doc["moves"][str(seat)] = {"source": None, "took": None, "threw": card_code(card)}
 
 
 def end_turn(doc: Doc, game: Game, round: Round) -> None:
@@ -263,16 +353,12 @@ def play_bots(doc: Doc, game: Game, round: Round) -> None:
 
         if doc["phase"] == "draw":
             card, from_deck = agent.draw(view)
-            doc["log"].append(
-                {"p": seat, "a": "draw", "src": "deck" if from_deck else "discard"}
-                | ({} if from_deck else {"card": card_code(card)})
-            )
+            note_draw(doc, seat, "deck" if from_deck else "discard", None if from_deck else card)
 
-        thrown: Card = agent.discard(view)
-        doc["log"].append({"p": seat, "a": "discard", "card": card_code(thrown)})
+        note_discard(doc, seat, agent.discard(view))
 
         if agent.stop_the_bus(view):
-            doc["log"].append({"p": seat, "a": "stop"})
+            doc["stopper"] = seat
 
         end_turn(doc, game, round)
 
@@ -284,7 +370,6 @@ def record_decision(doc: Doc, game: Game, round: Round, seat: int, choice: Any, 
     if doc["decisions"] + len(doc["record"]) >= MAX_RECORDED_DECISIONS:
         return
 
-    stopper: int | None = next((e["p"] for e in doc["log"] if e["a"] == "stop"), None)
     doc["record"].append(
         {
             "game": doc["games_played"] + 1,
@@ -294,7 +379,7 @@ def record_decision(doc: Doc, game: Game, round: Round, seat: int, choice: Any, 
             "phase": doc["phase"],
             "hand": codes(round.current_hand),
             "top": card_code(round.discard_pile[-1]) if round.discard_pile else None,
-            "stopped_by": stopper,
+            "stopped_by": doc["stopper"],
             "lives": list(game.lives),
             "choice": choice,
             "agent": agent,
@@ -302,13 +387,16 @@ def record_decision(doc: Doc, game: Game, round: Round, seat: int, choice: Any, 
     )
 
 
-def act(doc: Doc, seat: int, action: object) -> None:
+def act(doc: Doc, person: int, action: object) -> None:
     """Apply one action by a person, then let the agents play on."""
     if not isinstance(action, dict):
         raise GameError("Expected an action")
+    if doc["phase"] not in ("draw", "discard", "stop") or doc["round"] is None:
+        raise GameError("There is no round in play")
 
+    seat: int = doc["people"][person]["seat"]
     game, round = load_engine(doc)
-    if round is None or doc["phase"] not in ("draw", "discard", "stop"):
+    if round is None:
         raise GameError("There is no round in play")
     if round.current_player != seat:
         raise GameError("It is not your turn")
@@ -333,10 +421,10 @@ def act(doc: Doc, seat: int, action: object) -> None:
 
         if source == "deck":
             card: Card = round.draw_from_deck()
-            doc["log"].append({"p": seat, "a": "draw", "src": "deck"})
+            note_draw(doc, seat, "deck")
         else:
             card = round.draw_from_discard()
-            doc["log"].append({"p": seat, "a": "draw", "src": "discard", "card": card_code(card)})
+            note_draw(doc, seat, "discard", card)
 
         doc["drawn"] = card_code(card)
         doc["phase"] = "discard"
@@ -350,7 +438,7 @@ def act(doc: Doc, seat: int, action: object) -> None:
         record_decision(doc, game, round, seat, card_code(thrown), card_code(hand[agent_index]))
 
         round.discard(hand.index(thrown))
-        doc["log"].append({"p": seat, "a": "discard", "card": card_code(thrown)})
+        note_discard(doc, seat, thrown)
         doc["drawn"] = None
 
         if round.can_stop_the_bus():
@@ -371,7 +459,7 @@ def act(doc: Doc, seat: int, action: object) -> None:
 
         if stop:
             round.stop_the_bus()
-            doc["log"].append({"p": seat, "a": "stop"})
+            doc["stopper"] = seat
         end_turn(doc, game, round)
 
     play_bots(doc, game, round)
@@ -379,7 +467,7 @@ def act(doc: Doc, seat: int, action: object) -> None:
 
 
 def next_round(doc: Doc, round_number: object) -> None:
-    """Deal the next round. Either person can ask; asking twice deals once."""
+    """Deal the next round. Anyone can ask; asking twice deals once."""
     if doc["phase"] != "round_over" or round_number != doc["round_number"]:
         return
     game, _ = load_engine(doc)
@@ -388,47 +476,38 @@ def next_round(doc: Doc, round_number: object) -> None:
 
 
 def play_again(doc: Doc, games_played: object) -> None:
-    """Start a fresh game with the same people. Asking twice starts one game."""
+    """Start a fresh game with the same players. Asking twice starts one game."""
     if doc["phase"] != "game_over" or games_played != doc["games_played"]:
         return
     deal_game(doc)
 
 
-def join(doc: Doc, seat: int, name: object) -> None:
-    info: Doc = doc["seats"][seat]
-    info["name"] = clean_name(name, info["name"])
-    info["joined"] = True
-
-
 # --- what one person is allowed to see ---
 
 
-def last_moves(doc: Doc) -> dict[int, Doc]:
-    """Each player's most recent visible move this round."""
-    moves: dict[int, Doc] = {}
-    drew: dict[int, Doc] = {}
-    for event in doc["log"]:
-        seat: int = event["p"]
-        if event["a"] == "draw":
-            drew[seat] = event
-            moves[seat] = {"source": event["src"], "took": event.get("card"), "threw": None}
-        elif event["a"] == "discard":
-            opened: bool = seat not in drew
-            previous: Doc = moves.get(seat, {})
-            moves[seat] = {
-                "source": None if opened else previous.get("source"),
-                "took": None if opened else previous.get("took"),
-                "threw": event["card"],
-            }
-            drew.pop(seat, None)
-    return moves
+def lobby_view(doc: Doc, person: int) -> Doc:
+    return {
+        "id": doc["id"],
+        "version": doc["version"],
+        "phase": "lobby",
+        "you": person,
+        "host": person == HOST,
+        "people": [info["name"] for info in doc["people"]],
+        "bots": doc["bots"],
+        "starting_lives": doc["starting_lives"],
+        "max_players": MAX_PLAYERS,
+        "min_players": MIN_PLAYERS,
+        "join": doc["join"],
+    }
 
 
-def view(doc: Doc, seat: int) -> Doc:
+def view(doc: Doc, person: int) -> Doc:
+    if doc["phase"] == "lobby":
+        return lobby_view(doc, person)
+
+    seat: int = doc["people"][person]["seat"]
     game, round = load_engine(doc)
-    moves: dict[int, Doc] = last_moves(doc)
-    stopper: int | None = next((e["p"] for e in doc["log"] if e["a"] == "stop"), None)
-    in_play: bool = round is not None
+    stopper: int | None = doc["stopper"]
 
     seats: list[Doc] = []
     for index, info in enumerate(doc["seats"]):
@@ -439,10 +518,9 @@ def view(doc: Doc, seat: int) -> Doc:
             {
                 "name": info["name"],
                 "kind": info["kind"],
-                "joined": info["joined"],
                 "lives": game.lives[index],
                 "playing": position is not None,
-                "move": moves.get(index),
+                "move": doc["moves"].get(str(index)),
                 "holds": codes(round.certain_holds[position])
                 if round and position is not None
                 else [],
@@ -452,10 +530,11 @@ def view(doc: Doc, seat: int) -> Doc:
 
     mine: int | None = round.players.index(seat) if round and seat in round.players else None
     current: int | None = round.current_player if round else None
-    result: Doc = {
+    return {
         "id": doc["id"],
         "version": doc["version"],
         "you": seat,
+        "host": person == HOST,
         "phase": doc["phase"],
         "round_number": doc["round_number"],
         "games_played": doc["games_played"],
@@ -466,13 +545,7 @@ def view(doc: Doc, seat: int) -> Doc:
         "top": card_code(round.discard_pile[-1]) if round and round.discard_pile else None,
         "deck": len(round.deck) if round else 0,
         "stopped_by": stopper,
-        "value": hand_value(round.hands[mine]) if round and mine is not None and in_play else None,
+        "value": hand_value(round.hands[mine]) if round and mine is not None else None,
         "showdown": doc["showdown"],
         "winner": doc["winner"],
     }
-
-    # Only the host is given the other person's link, to pass on
-    if seat == HOST_SEAT:
-        result["guest_key"] = doc["seats"][GUEST_SEAT]["key"]
-
-    return result

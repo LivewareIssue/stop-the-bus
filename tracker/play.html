@@ -143,18 +143,21 @@ footer a { color: var(--muted); font-size: .85rem; }
 </div>
 <script>
 "use strict";
-// Two people and two rules-based agents. The server runs the game; this page shows one person's
-// view of it and sends their moves. Each person's link carries the game id and their own key.
+// Any mix of people and rules-based agents. The server runs the game; this page shows one
+// person's view of it and sends their moves. A game starts as a waiting room that people join
+// through one shared link; after joining, each person's own link carries their own key.
 const SUITS = { S: ["♠︎", "spades", false], H: ["♥︎", "hearts", true], D: ["♦︎", "diamonds", true], C: ["♣︎", "clubs", false] };
 const RANK_NAMES = { A: "Ace", J: "Jack", Q: "Queen", K: "King" };
 const params = new URLSearchParams(location.search);
-const GAME = params.get("g"), KEY = params.get("k");
-const NAME_KEY = "stb-name";
+const GAME = params.get("g"), JOIN = params.get("j");
+const NAME_KEY = "stb-name", KEY_KEY = "stb-key-" + GAME;
+// A person who took a place on this phone and opens the shared link again gets that place back
+const KEY = params.get("k") || (GAME ? recall(KEY_KEY) : null);
 
 let view = null;            // the latest view of the game from the server
 let busy = false;           // a move is on its way to the server
 let problem = "";           // last error, shown in the footer
-let lobby = { name: recall(NAME_KEY) || "", lives: 5 };
+let lobby = { name: recall(NAME_KEY) || "", lives: 5, bots: 2 };
 let polls = 0, pollTimer = null, shared = "";
 
 function recall(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
@@ -213,7 +216,7 @@ async function send(body) {
   } catch (e) { problem = e.message; }
   busy = false; polls = 0; render();
 }
-function act(action) { return send({ op: "act", action }); }
+function act(action) { return send({ op: "act", action, version: view.version }); }
 
 async function refresh() {
   try {
@@ -225,71 +228,109 @@ async function refresh() {
 // Ask again only while something can change without us: another person's move or arrival.
 function waitingOnSomeoneElse() {
   if (!view) return false;
-  if (view.phase === "round_over" || view.phase === "game_over") return true;
-  if (view.current !== view.you) return true;
-  return view.seats.some(s => !s.joined);
+  if (view.phase === "lobby" || view.phase === "round_over" || view.phase === "game_over") return true;
+  return view.current !== view.you;
 }
 function schedulePoll() {
   clearTimeout(pollTimer);
-  if (!GAME || document.hidden || busy || !waitingOnSomeoneElse()) return;
+  if (!GAME || !KEY || document.hidden || busy || !waitingOnSomeoneElse()) return;
   const delay = polls < 45 ? 2000 : polls < 120 ? 5000 : 15000;   // ease off if nothing happens
   pollTimer = setTimeout(async () => { polls += 1; await refresh(); schedulePoll(); }, delay);
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden && GAME) { polls = 0; refresh().then(schedulePoll); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && GAME && KEY) { polls = 0; refresh().then(schedulePoll); } });
 
 /* ---------- screens ---------- */
-function renderLobby(main, actions) {
-  document.getElementById("sub").textContent = "2 people, 2 agents";
-  const block = el("section", "block");
-  block.append(el("span", "label", "New game"));
-  block.append(el("p", "note", "You and one other person each play on your own phone against two agents that follow the house rules. You get a link to send them."));
+function stepper(value, min, max, onChange) {
+  const st = el("div", "stepper");
+  st.append(textButton("", "−", () => onChange(value - 1), value <= min), el("output", null, String(value)),
+            textButton("", "+", () => onChange(value + 1), value >= max));
+  return st;
+}
+function nameField(block) {
   const nl = el("label", null, "Your name"); nl.htmlFor = "name";
   const input = el("input"); input.type = "text"; input.id = "name"; input.maxLength = 14; input.value = lobby.name; input.autocomplete = "nickname";
   input.addEventListener("input", () => { lobby.name = input.value; });
   block.append(nl, input);
-  const row = el("div", "field"); row.append(el("label", null, "Starting lives"));
-  const st = el("div", "stepper");
-  st.append(textButton("", "−", () => { lobby.lives = Math.max(1, lobby.lives - 1); render(); }), el("output", null, String(lobby.lives)),
-            textButton("", "+", () => { lobby.lives = Math.min(9, lobby.lives + 1); render(); }));
-  row.append(st); block.append(row);
+}
+function memberUrl(game, key) { return "?g=" + encodeURIComponent(game) + "&k=" + encodeURIComponent(key); }
+
+function renderCreate(main, actions) {
+  document.getElementById("sub").textContent = "New game";
+  const block = el("section", "block");
+  block.append(el("span", "label", "New game"));
+  block.append(el("p", "note", "Everyone plays on their own phone. You get one link to send to the other players, and you choose how many agents sit in. The agents follow the house rules."));
+  nameField(block);
+  const lv = el("div", "field"); lv.append(el("label", null, "Starting lives"), stepper(lobby.lives, 1, 9, v => { lobby.lives = v; render(); }));
+  const bt = el("div", "field"); bt.append(el("label", null, "Agents"), stepper(lobby.bots, 0, 7, v => { lobby.bots = v; render(); }));
+  block.append(lv, bt);
+  block.append(el("p", "note", "You can change the agents again in the waiting room. A game has 2 to 8 players in all."));
   main.append(block);
-  actions.append(textButton("btn primary", busy ? "Dealing…" : "Create game", async () => {
+  actions.append(textButton("btn primary", busy ? "Setting up…" : "Create game", async () => {
     busy = true; problem = ""; render();
     try {
       remember(NAME_KEY, lobby.name);
-      const data = await api({ op: "create", name: lobby.name, lives: lobby.lives });
-      location.replace("?g=" + encodeURIComponent(data.game) + "&k=" + encodeURIComponent(data.key));
+      const data = await api({ op: "create", name: lobby.name, lives: lobby.lives, bots: lobby.bots });
+      remember("stb-key-" + data.game, data.key);
+      location.replace(memberUrl(data.game, data.key));
     } catch (e) { problem = e.message; busy = false; render(); }
   }));
 }
 
 function renderJoin(main, actions) {
-  const host = view.seats.find((s, i) => s.kind === "human" && i !== view.you);
+  document.getElementById("sub").textContent = "Invitation";
   const block = el("section", "block");
   block.append(el("span", "label", "You have been invited"));
-  block.append(el("p", "note", host.name + " has dealt a game of Stop the Bus for the two of you and two agents."));
-  const nl = el("label", null, "Your name"); nl.htmlFor = "name";
-  const input = el("input"); input.type = "text"; input.id = "name"; input.maxLength = 14; input.value = lobby.name; input.autocomplete = "nickname";
-  input.addEventListener("input", () => { lobby.name = input.value; });
-  block.append(nl, input);
+  block.append(el("p", "note", "Join a game of Stop the Bus. You play on this phone and only you see your cards."));
+  nameField(block);
   main.append(block);
-  actions.append(textButton("btn primary", "Join the game", () => { remember(NAME_KEY, lobby.name); send({ op: "join", name: lobby.name }); }));
+  actions.append(textButton("btn primary", busy ? "Joining…" : "Join the game", async () => {
+    busy = true; problem = ""; render();
+    try {
+      remember(NAME_KEY, lobby.name);
+      const data = await api({ op: "join", game: GAME, code: JOIN, name: lobby.name });
+      remember(KEY_KEY, data.key);
+      location.replace(memberUrl(data.game, data.key));
+    } catch (e) { problem = e.message; busy = false; render(); }
+  }));
 }
 
-function guestLink() { return location.origin + location.pathname + "?g=" + encodeURIComponent(GAME) + "&k=" + encodeURIComponent(view.guest_key); }
-function renderInvite(main) {
-  const guest = view.seats.find((s, i) => s.kind === "human" && i !== view.you);
-  if (!view.guest_key || guest.joined) return;
-  const block = el("section", "block");
-  block.append(el("span", "label", "Send this link to the other player"));
-  block.append(el("p", "link", guestLink()));
+function inviteLink() { return location.origin + location.pathname + "?g=" + encodeURIComponent(GAME) + "&j=" + encodeURIComponent(view.join); }
+function renderWaitingRoom(main, actions) {
+  document.getElementById("sub").textContent = "Waiting room";
+  const total = view.people.length + view.bots;
+
+  const invite = el("section", "block");
+  invite.append(el("span", "label", "Send this link to the other players"));
+  invite.append(el("p", "link", inviteLink()));
   const two = el("div", "two");
-  const copy = () => { try { navigator.clipboard.writeText(guestLink()).then(() => { shared = "Copied."; render(); }, () => { shared = "Press and hold the link to copy it."; render(); }); } catch (e) { shared = "Press and hold the link to copy it."; render(); } };
-  if (navigator.share) two.append(textButton("btn primary", "Share link", () => { navigator.share({ title: "Stop the Bus", text: "Join my game of Stop the Bus", url: guestLink() }).catch(() => {}); }));
+  const manual = () => { shared = "Press and hold the link to copy it."; render(); };
+  const copy = () => { try { navigator.clipboard.writeText(inviteLink()).then(() => { shared = "Copied."; render(); }, manual); } catch (e) { manual(); } };
+  if (navigator.share) two.append(textButton("btn primary", "Share link", () => { navigator.share({ title: "Stop the Bus", text: "Join my game of Stop the Bus", url: inviteLink() }).catch(() => {}); }));
   two.append(textButton("btn", "Copy link", copy));
-  block.append(two);
-  block.append(el("p", "note", shared || "It is theirs alone: it shows their hand, not yours. You can start playing now."));
-  main.append(block);
+  invite.append(two, el("p", "note", shared || "One link for everyone. Each person who opens it takes a place, until the cards are dealt."));
+  main.append(invite);
+
+  const who = el("section", "block tight");
+  who.append(el("span", "label", total + (total === 1 ? " player" : " players") + " so far"));
+  view.people.forEach((name, i) => {
+    const row = el("div", "seat"), tags = [];
+    if (i === view.you) tags.push("you");
+    if (i === 0) tags.push("host");
+    row.append(el("div", "who", name), el("div", "did dim", tags.join(", ")));
+    who.append(row);
+  });
+  const agents = el("div", "field"); agents.style.paddingTop = "8px";
+  agents.append(el("label", null, view.bots === 1 ? "1 agent" : view.bots + " agents"));
+  if (view.host) agents.append(stepper(view.bots, 0, view.max_players - view.people.length, v => send({ op: "bots", bots: v })));
+  who.append(agents);
+  main.append(who);
+
+  if (view.host) {
+    actions.append(textButton("btn primary", total < view.min_players ? "Needs at least 2 players" : "Deal the cards to " + total + " players", () => send({ op: "start" }), total < view.min_players));
+    actions.append(el("p", "note", "Deal once everyone is here. Nobody can take a place after that."));
+  } else {
+    actions.append(el("p", "wait", "Waiting for " + view.people[0] + " to deal…"));
+  }
 }
 
 function moveInto(node, move) {
@@ -315,7 +356,6 @@ function renderTable(main) {
     const row = el("div", "seat" + (inPlay && view.current === seat ? " turn" : "")), who = el("div", "who", s.name), did = el("div", "did");
     who.append(el("small", null, (s.kind === "bot" ? "agent · " : "") + lives(s.lives)));
     if (s.lives === 0 && !s.playing) did.append(el("span", "dim", "out of the game"));
-    else if (!s.joined) did.append(el("span", "dim", "has not opened their link yet"));
     else moveInto(did, s.move);
     if (view.stopped_by === seat) did.append(" ", el("span", "tag", "stopped the bus"));
     if (s.holds.length) {
@@ -348,9 +388,7 @@ function renderHand(main) {
 function renderTurn(actions) {
   const mine = view.current === view.you;
   if (!mine) {
-    const who = view.seats[view.current], wait = el("p", "wait", "Waiting for " + who.name + "…");
-    if (!who.joined) wait.append(el("small", null, "They have not opened their link yet."));
-    actions.append(wait); return;
+    actions.append(el("p", "wait", "Waiting for " + view.seats[view.current].name + "…")); return;
   }
   if (view.phase === "draw") {
     actions.append(el("h2", null, view.stopped_by !== null ? "Your last turn: draw a card" : "Your turn: draw a card"));
@@ -394,11 +432,11 @@ function renderShowdown(main, actions) {
 
   if (view.phase === "round_over") {
     actions.append(textButton("btn primary", "Deal the next round", () => send({ op: "next", round_number: view.round_number })));
-    actions.append(el("p", "note", "Either of you can deal."));
+    if (view.seats.filter(s => s.kind === "human").length > 1) actions.append(el("p", "note", "Anyone can deal."));
   } else {
     const winner = view.winner === null ? "Nobody is left standing." : (view.winner === view.you ? "You win the game!" : view.seats[view.winner].name + " wins the game.");
     const humansLeft = view.seats.some(s => s.kind === "human" && s.lives > 0);
-    actions.append(el("p", "say", humansLeft || view.winner !== null ? winner : "Both of you are out. The agents win."));
+    actions.append(el("p", "say", humansLeft || view.winner !== null ? winner : "No people are left in. The agents win."));
     actions.append(textButton("btn primary", "Play again", () => send({ op: "again", games_played: view.games_played })));
   }
 }
@@ -410,12 +448,12 @@ function render() {
   status.textContent = problem; status.className = "status" + (problem ? " warn" : "");
   document.getElementById("home").hidden = !GAME;
 
-  if (!GAME) renderLobby(main, actions);
+  if (!GAME) renderCreate(main, actions);
+  else if (!KEY) { if (JOIN) renderJoin(main, actions); else actions.append(el("p", "wait", "This link is missing its key. Ask for the invitation link again.")); }
   else if (!view) { actions.append(el("p", "wait", problem ? "Could not load the game." : "Loading the game…")); if (problem) actions.append(textButton("btn", "Try again", () => { problem = ""; render(); refresh().then(schedulePoll); })); }
-  else if (!view.seats[view.you].joined) renderJoin(main, actions);
+  else if (view.phase === "lobby") renderWaitingRoom(main, actions);
   else {
     document.getElementById("sub").textContent = "Round " + view.round_number;
-    renderInvite(main);
     renderTable(main);
     if (view.phase === "round_over" || view.phase === "game_over") renderShowdown(main, actions);
     else { renderHand(main); renderTurn(actions); }
@@ -424,8 +462,10 @@ function render() {
   schedulePoll();
 }
 
+// Put a person's own key in the address, so reloading or bookmarking brings back their place
+if (GAME && KEY && !params.get("k")) history.replaceState(null, "", memberUrl(GAME, KEY));
 render();
-if (GAME) refresh().then(schedulePoll);
+if (GAME && KEY) refresh().then(schedulePoll);
 </script>
 </body>
 </html>

@@ -8,9 +8,11 @@ what they threw, and whether they stopped the bus. On your turn the agent says w
 take the top discard, which card to throw, and whether to stop the bus. The page works out
 whose turn it is, which cards opponents are known to hold, and when the round ends.
 
-There is also an online game at `play/` under the same address: two people, each on their
-own phone, play against two `SimpleAgent` players. One person creates the game and sends the
-other a link. The server deals and runs the game on the same engine as the simulations.
+There is also an online game at `play/` under the same address, for 2 to 8 players in any mix
+of people and `SimpleAgent` players. One person creates a game and gets a single link to send
+round; everyone who opens it takes a place in a waiting room, the host chooses how many agents
+sit in, and then deals. Each person plays on their own phone. The server deals and runs the
+game on the same engine as the simulations.
 
 ## How it works
 
@@ -23,7 +25,8 @@ other a link. The server deals and runs the game on the same engine as the simul
   variable. Requests without it get a 404.
 - `online.py` runs the online game. A game is one small JSON document; each request loads
   it, applies one move, lets the agents play until a person is needed again, and saves it.
-  Each person's link carries their own key, and a person is only ever sent their own hand.
+  Once someone has joined, their link carries their own key, and a person is only ever sent
+  their own hand.
 - `store.py` keeps those documents: in memory when run locally, in a DynamoDB table when
   `GAME_TABLE` is set. A version number on each save stops two simultaneous moves
   overwriting each other.
