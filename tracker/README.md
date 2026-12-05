@@ -1,0 +1,96 @@
+# Card games site
+
+A small site for playing card games on phones, served by one AWS Lambda function.
+
+- **Stop the Bus** (`play/`) and **Trumps** (`trumps/`) are online games for any mix of people
+  and rules-based agents. One person creates a game and gets a single link to send round;
+  everyone who opens it takes a place in a waiting room, the host chooses how many agents sit
+  in, and then deals. Each person plays on their own phone and only sees their own cards. The
+  server deals and runs the game.
+- **The table tracker** (`tracker/`) is for a real game of Stop the Bus. You record what
+  everyone can see at the table (what each opponent drew and threw, and whether they stopped
+  the bus) and on your turn the `SimpleAgent` says what it would do.
+- The home page lists these, and the games the phone has taken part in, so a game in progress
+  can be picked up again.
+
+## Adding a game
+
+A game is a module with the same few functions as `online.py` (Stop the Bus) and `trumps.py`:
+`new_game`, `start`, `act`, `advance`, `play_again`, `view` and `upgrade`, plus `KIND`,
+`MIN_PLAYERS` and `MAX_PLAYERS`. Register it in `GAMES` in `handler.py`, give it a page that
+calls `startRoom()` from `room.js` with a function to draw the game, and add both to `PAGES`,
+`build.py` and the home page. Waiting rooms, links, keys, saving and the calibration record
+are shared (`rooms.py`, `store.py`, `room.js`).
+
+## How it works
+
+- `handler.py` is an AWS Lambda handler. It serves the pages, the two files they share
+  (`site.css`, `room.js`), and two endpoints.
+- `POST api/advise` serves the tracker: it calls `SimpleAgent` directly and keeps no state.
+- `tracker.html` keeps the whole game in the browser (`localStorage`) as a list of events, so
+  **Undo** just removes the last one. **Menu > Copy the game log** exports it as JSON,
+  including what the agent advised at each step and what you actually did.
+- Every URL starts with a secret path segment, set in the `TRACKER_TOKEN` environment
+  variable. Requests without it get a 404.
+- `POST api/game` serves the online games. A game is one small JSON document; each request
+  loads it, applies one move, lets the agents play until a person is needed again, and saves
+  it. `online.py` does this for Stop the Bus on the simulation engine; `trumps.py` holds the
+  rules of Trumps and a simple agent for its agent seats.
+  Once someone has joined, their link carries their own key, and a person is only ever sent
+  their own hand.
+- `store.py` keeps those documents: in memory when run locally, in a DynamoDB table when
+  `GAME_TABLE` is set. A version number on each save stops two simultaneous moves
+  overwriting each other.
+- Every decision a person makes online is filed beside what the agent would have done with
+  the same hand, as separate small items next to the game. That is calibration data from
+  real play, with its full context.
+
+## Run it locally
+
+```
+TRACKER_TOKEN=dev uv run python tracker/local.py
+```
+
+Then open <http://localhost:8000/dev/>. No AWS account is needed.
+
+## Deploy
+
+```
+uv run python tracker/build.py        # writes dist/tracker.zip
+```
+
+Create a Lambda function from the zip with:
+
+| Setting | Value |
+|---|---|
+| Runtime | Python 3.12, arm64 |
+| Handler | `handler.handler` |
+| Memory / timeout | 256 MB / 5 s |
+| Environment | `TRACKER_TOKEN` set to a long random string |
+| | `GAME_TABLE` set to the DynamoDB table's name (online game only) |
+| Reserved concurrency | 2 |
+| Function URL | Auth type `NONE` |
+
+The function URL needs two resource-policy statements for public access:
+`lambda:InvokeFunctionUrl` (with `FunctionUrlAuthType` `NONE`) and `lambda:InvokeFunction`
+(with `InvokedViaFunctionUrl`). The site is then at
+`https://<url-id>.lambda-url.<region>.on.aws/<TRACKER_TOKEN>/`.
+
+The online games also need a DynamoDB table with a string partition key `id`, on-demand
+billing, and time-to-live on the `expires` attribute so finished games delete themselves
+after two weeks. The function's role needs `dynamodb:GetItem` and `dynamodb:PutItem` on it.
+
+## Cost
+
+Nothing runs while idle: no API Gateway, bucket or server, and the table is billed per
+request with no standing charge. Lambda
+bills per request and per millisecond, and one person's use sits far inside the monthly
+free allowance (1 million requests and 400,000 GB-seconds).
+
+The guardrails are the secret path, a reserved concurrency of 2 so a flood of requests
+cannot fan out, and a short log retention so logs do not accumulate.
+
+## Remove it
+
+Delete the function (which removes its URL), its log group, its IAM role, and the games
+table.

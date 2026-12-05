@@ -1,0 +1,413 @@
+{
+ "game": {
+  "bots": 1,
+  "created": 1795426460,
+  "decisions": 60,
+  "drawn": "3S",
+  "expires": 1796636060,
+  "game": {
+   "dealer": 0,
+   "lives": [
+    4,
+    2,
+    5,
+    3
+   ],
+   "player_count": 4
+  },
+  "games_played": 0,
+  "id": "Xh4-zpIFBnJN",
+  "join": "-xb2TcqF3r1N",
+  "moves": {
+   "0": {
+    "source": "deck",
+    "threw": "4S",
+    "took": null
+   },
+   "1": {
+    "source": "deck",
+    "threw": "8H",
+    "took": null
+   },
+   "2": {
+    "source": "discard",
+    "threw": "2S",
+    "took": "8H"
+   },
+   "3": {
+    "source": "deck",
+    "threw": null,
+    "took": null
+   }
+  },
+  "people": [
+   {
+    "key": "aNj5Vz1rkCkMhXRA",
+    "name": "Tess",
+    "seat": 0
+   },
+   {
+    "key": "38X0eXHhdYJCqwms",
+    "name": "Una",
+    "seat": 1
+   },
+   {
+    "key": "J9HNIe7dPtL-WaaL",
+    "name": "Viv",
+    "seat": 3
+   }
+  ],
+  "phase": "discard",
+  "record": [],
+  "round": {
+   "certain_holds": [
+    [],
+    [
+     "8H"
+    ],
+    [],
+    []
+   ],
+   "deck": [
+    "QH",
+    "10D",
+    "4H",
+    "KC",
+    "JH",
+    "7C",
+    "3H",
+    "10C",
+    "10S",
+    "3C",
+    "4D",
+    "6D",
+    "7S",
+    "QC",
+    "KD",
+    "5C",
+    "AH",
+    "9C",
+    "5H",
+    "KS",
+    "3D",
+    "5S",
+    "JC",
+    "10H",
+    "AS",
+    "JD",
+    "8C",
+    "8D",
+    "2D",
+    "QS"
+   ],
+   "discard_pile": [
+    "AD",
+    "5D",
+    "2H",
+    "9D",
+    "AC",
+    "6H",
+    "KH",
+    "4S",
+    "2S"
+   ],
+   "hands": [
+    [
+     "6C",
+     "9S",
+     "7D"
+    ],
+    [
+     "2C",
+     "9H",
+     "8H"
+    ],
+    [
+     "7H",
+     "JS",
+     "QD",
+     "3S"
+    ],
+    [
+     "4C",
+     "8S",
+     "6S"
+    ]
+   ],
+   "players": [
+    1,
+    2,
+    3,
+    0
+   ],
+   "turn": 10,
+   "turns_remaining": null
+  },
+  "round_number": 5,
+  "seats": [
+   {
+    "kind": "human",
+    "name": "Tess"
+   },
+   {
+    "kind": "human",
+    "name": "Una"
+   },
+   {
+    "kind": "bot",
+    "name": "Agent A"
+   },
+   {
+    "kind": "human",
+    "name": "Viv"
+   }
+  ],
+  "showdown": null,
+  "starting_lives": 5,
+  "stopper": null,
+  "version": 67,
+  "winner": null
+ },
+ "keys": [
+  "aNj5Vz1rkCkMhXRA",
+  "38X0eXHhdYJCqwms",
+  "J9HNIe7dPtL-WaaL"
+ ],
+ "views": {
+  "38X0eXHhdYJCqwms": {
+   "current": 3,
+   "deck": 30,
+   "drawn": null,
+   "games_played": 0,
+   "hand": [
+    "6C",
+    "9S",
+    "7D"
+   ],
+   "host": false,
+   "id": "Xh4-zpIFBnJN",
+   "phase": "discard",
+   "round_number": 5,
+   "seats": [
+    {
+     "holds": [],
+     "kind": "human",
+     "lives": 4,
+     "move": {
+      "source": "deck",
+      "threw": "4S",
+      "took": null
+     },
+     "name": "Tess",
+     "playing": true,
+     "stopped": false
+    },
+    {
+     "holds": [],
+     "kind": "human",
+     "lives": 2,
+     "move": {
+      "source": "deck",
+      "threw": "8H",
+      "took": null
+     },
+     "name": "Una",
+     "playing": true,
+     "stopped": false
+    },
+    {
+     "holds": [
+      "8H"
+     ],
+     "kind": "bot",
+     "lives": 5,
+     "move": {
+      "source": "discard",
+      "threw": "2S",
+      "took": "8H"
+     },
+     "name": "Agent A",
+     "playing": true,
+     "stopped": false
+    },
+    {
+     "holds": [],
+     "kind": "human",
+     "lives": 3,
+     "move": {
+      "source": "deck",
+      "threw": null,
+      "took": null
+     },
+     "name": "Viv",
+     "playing": true,
+     "stopped": false
+    }
+   ],
+   "showdown": null,
+   "stopped_by": null,
+   "top": "2S",
+   "value": 9,
+   "version": 67,
+   "winner": null,
+   "you": 1
+  },
+  "J9HNIe7dPtL-WaaL": {
+   "current": 3,
+   "deck": 30,
+   "drawn": "3S",
+   "games_played": 0,
+   "hand": [
+    "7H",
+    "JS",
+    "QD",
+    "3S"
+   ],
+   "host": false,
+   "id": "Xh4-zpIFBnJN",
+   "phase": "discard",
+   "round_number": 5,
+   "seats": [
+    {
+     "holds": [],
+     "kind": "human",
+     "lives": 4,
+     "move": {
+      "source": "deck",
+      "threw": "4S",
+      "took": null
+     },
+     "name": "Tess",
+     "playing": true,
+     "stopped": false
+    },
+    {
+     "holds": [],
+     "kind": "human",
+     "lives": 2,
+     "move": {
+      "source": "deck",
+      "threw": "8H",
+      "took": null
+     },
+     "name": "Una",
+     "playing": true,
+     "stopped": false
+    },
+    {
+     "holds": [
+      "8H"
+     ],
+     "kind": "bot",
+     "lives": 5,
+     "move": {
+      "source": "discard",
+      "threw": "2S",
+      "took": "8H"
+     },
+     "name": "Agent A",
+     "playing": true,
+     "stopped": false
+    },
+    {
+     "holds": [],
+     "kind": "human",
+     "lives": 3,
+     "move": {
+      "source": "deck",
+      "threw": null,
+      "took": null
+     },
+     "name": "Viv",
+     "playing": true,
+     "stopped": false
+    }
+   ],
+   "showdown": null,
+   "stopped_by": null,
+   "top": "2S",
+   "value": 13,
+   "version": 67,
+   "winner": null,
+   "you": 3
+  },
+  "aNj5Vz1rkCkMhXRA": {
+   "current": 3,
+   "deck": 30,
+   "drawn": null,
+   "games_played": 0,
+   "hand": [
+    "4C",
+    "8S",
+    "6S"
+   ],
+   "host": true,
+   "id": "Xh4-zpIFBnJN",
+   "phase": "discard",
+   "round_number": 5,
+   "seats": [
+    {
+     "holds": [],
+     "kind": "human",
+     "lives": 4,
+     "move": {
+      "source": "deck",
+      "threw": "4S",
+      "took": null
+     },
+     "name": "Tess",
+     "playing": true,
+     "stopped": false
+    },
+    {
+     "holds": [],
+     "kind": "human",
+     "lives": 2,
+     "move": {
+      "source": "deck",
+      "threw": "8H",
+      "took": null
+     },
+     "name": "Una",
+     "playing": true,
+     "stopped": false
+    },
+    {
+     "holds": [
+      "8H"
+     ],
+     "kind": "bot",
+     "lives": 5,
+     "move": {
+      "source": "discard",
+      "threw": "2S",
+      "took": "8H"
+     },
+     "name": "Agent A",
+     "playing": true,
+     "stopped": false
+    },
+    {
+     "holds": [],
+     "kind": "human",
+     "lives": 3,
+     "move": {
+      "source": "deck",
+      "threw": null,
+      "took": null
+     },
+     "name": "Viv",
+     "playing": true,
+     "stopped": false
+    }
+   ],
+   "showdown": null,
+   "stopped_by": null,
+   "top": "2S",
+   "value": 14,
+   "version": 67,
+   "winner": null,
+   "you": 0
+  }
+ }
+}

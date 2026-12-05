@@ -1,3 +1,4 @@
+import random
 from collections import deque
 from collections.abc import Sequence
 from typing import cast
@@ -6,7 +7,7 @@ import hypothesis.strategies as st
 import pytest
 import torch
 import trueskill  # type: ignore
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis.strategies import from_type
 
 from stop_the_bus.Card import Card, Rank, Suit
@@ -35,7 +36,14 @@ from stop_the_bus.Hand import (
     single_high,
 )
 from stop_the_bus.Rating import trial
-from stop_the_bus.SimpleAgent import ONE_OF_PAIR_IN_LONG_SUIT, PAIR_IN_SHORT_SUITS, SimpleAgent
+from stop_the_bus.SimpleAgent import (
+    ONE_OF_PAIR_IN_LONG_SUIT,
+    PAIR_IN_SHORT_SUITS,
+    STOP_THE_BUS_MINIMUM_FLUSH_VALUE,
+    DiscardUse,
+    DrawThresholds,
+    SimpleAgent,
+)
 
 # from stop_the_bus.SimpleAgent import SimpleAgent
 
@@ -580,6 +588,8 @@ def test_end_round_handles_tie_without_prile() -> None:
     assert game.lives == expected_lives
 
 
+# As above: the first torch call in a cold process can exceed the 200ms deadline
+@settings(deadline=None)
 @given(hand())
 def test_hand_encoding_roundtrip(hand: Hand) -> None:
     tensor: torch.Tensor = encode_hand(hand)
@@ -615,6 +625,8 @@ def _compute_suit_rank_sum_feature(hand: Hand) -> torch.Tensor:
     return suit_rank_sum_feature / MAX_RANK_SUM
 
 
+# The first torch call in a cold process can take longer than Hypothesis's 200ms deadline
+@settings(deadline=None)
 @given(hand())
 def test_hand_features(hand: Hand) -> None:
     rank_matrix, suit_matrix, suit_rank_sum_matrix = feature_matrices()
@@ -1170,3 +1182,341 @@ def test_rating_trial_ignores_games_without_winner(monkeypatch: pytest.MonkeyPat
     trial(env, [SimpleAgent() for _ in range(4)], ratings)
 
     assert ratings == expected
+
+
+@given(distinct_suits(4), st.permutations(list(range(3))))
+def test_simple_agent_classify_discard(suits: list[Suit], permutation: list[int]) -> None:
+    [suit1, suit2, suit3, suit4] = suits
+
+    # (hand, top discard, expected use, expected gain, expected to take it)
+    test_cases: list[tuple[list[Card], Card, DiscardUse, int, bool]] = [
+        # Completing a prile is always worth taking
+        (
+            [Card(suit1, Rank.Five), Card(suit2, Rank.Five), Card(suit3, Rank.King)],
+            Card(suit4, Rank.Five),
+            DiscardUse.PRILE,
+            24,
+            True,
+        ),
+        # Upgrading a flush we already hold
+        (
+            [Card(suit1, Rank.Four), Card(suit1, Rank.Nine), Card(suit1, Rank.King)],
+            Card(suit1, Rank.Seven),
+            DiscardUse.FLUSH_UPGRADE,
+            3,
+            True,
+        ),
+        (
+            [Card(suit1, Rank.Six), Card(suit1, Rank.Nine), Card(suit1, Rank.King)],
+            Card(suit1, Rank.Seven),
+            DiscardUse.FLUSH_UPGRADE,
+            1,
+            False,
+        ),
+        (
+            [Card(suit1, Rank.Seven), Card(suit1, Rank.Nine), Card(suit1, Rank.King)],
+            Card(suit1, Rank.Four),
+            DiscardUse.THROWN_BACK,
+            0,
+            False,
+        ),
+        # Turning two suited cards into a flush
+        (
+            [Card(suit1, Rank.Nine), Card(suit1, Rank.King), Card(suit2, Rank.Four)],
+            Card(suit1, Rank.Six),
+            DiscardUse.FLUSH_MADE,
+            6,
+            True,
+        ),
+        (
+            [Card(suit1, Rank.Queen), Card(suit1, Rank.King), Card(suit2, Rank.Nine)],
+            Card(suit1, Rank.Two),
+            DiscardUse.FLUSH_MADE,
+            2,
+            True,
+        ),
+        # A completed flush that cannot stop the bus is not worth taking
+        (
+            [Card(suit1, Rank.Four), Card(suit1, Rank.Nine), Card(suit2, Rank.King)],
+            Card(suit1, Rank.Five),
+            DiscardUse.FLUSH_MADE,
+            5,
+            False,
+        ),
+        # Making a pair
+        (
+            [Card(suit1, Rank.Five), Card(suit2, Rank.Two), Card(suit3, Rank.Three)],
+            Card(suit4, Rank.Five),
+            DiscardUse.PAIR,
+            0,
+            False,
+        ),
+        (
+            [Card(suit1, Rank.Two), Card(suit2, Rank.Three), Card(suit3, Rank.Four)],
+            Card(suit1, Rank.Four),
+            DiscardUse.PAIR,
+            2,
+            False,
+        ),
+        (
+            [Card(suit1, Rank.Three), Card(suit2, Rank.Six), Card(suit3, Rank.Seven)],
+            Card(suit1, Rank.Seven),
+            DiscardUse.PAIR,
+            3,
+            True,
+        ),
+        # A pair of aces is always worth taking
+        (
+            [Card(suit1, Rank.Ace), Card(suit2, Rank.Seven), Card(suit3, Rank.Four)],
+            Card(suit4, Rank.Ace),
+            DiscardUse.PAIR,
+            0,
+            True,
+        ),
+        (
+            [Card(suit1, Rank.Three), Card(suit2, Rank.Nine), Card(suit3, Rank.King)],
+            Card(suit4, Rank.Three),
+            DiscardUse.PAIR,
+            0,
+            False,
+        ),
+        # Joining a card of the same suit
+        (
+            [Card(suit1, Rank.Nine), Card(suit2, Rank.Six), Card(suit3, Rank.Four)],
+            Card(suit1, Rank.King),
+            DiscardUse.SUITED,
+            10,
+            True,
+        ),
+        (
+            [Card(suit1, Rank.Nine), Card(suit2, Rank.Eight), Card(suit3, Rank.Seven)],
+            Card(suit1, Rank.Three),
+            DiscardUse.SUITED,
+            3,
+            False,
+        ),
+        (
+            [Card(suit1, Rank.Eight), Card(suit2, Rank.Seven), Card(suit3, Rank.Five)],
+            Card(suit1, Rank.Six),
+            DiscardUse.SUITED,
+            6,
+            False,
+        ),
+        (
+            [Card(suit1, Rank.Queen), Card(suit2, Rank.Nine), Card(suit3, Rank.Four)],
+            Card(suit1, Rank.Seven),
+            DiscardUse.SUITED,
+            7,
+            True,
+        ),
+        # A high card that matches nothing is only worth taking over a very weak hand
+        (
+            [Card(suit1, Rank.Two), Card(suit2, Rank.Four), Card(suit3, Rank.Six)],
+            Card(suit4, Rank.Ace),
+            DiscardUse.SINGLE,
+            5,
+            True,
+        ),
+        (
+            [Card(suit1, Rank.Two), Card(suit2, Rank.Four), Card(suit3, Rank.Eight)],
+            Card(suit4, Rank.Ace),
+            DiscardUse.SINGLE,
+            3,
+            False,
+        ),
+        # A low card that matches nothing is thrown straight back
+        (
+            [Card(suit1, Rank.Nine), Card(suit2, Rank.Ten), Card(suit3, Rank.King)],
+            Card(suit4, Rank.Two),
+            DiscardUse.THROWN_BACK,
+            0,
+            False,
+        ),
+    ]
+
+    for cards, top_discard, expected_use, expected_gain, expected_take in test_cases:
+        hand: Hand = [cards[i] for i in permutation]
+
+        assert SimpleAgent.classify_discard(hand, top_discard) == (expected_use, expected_gain), (
+            f"{hand} + {top_discard}"
+        )
+        assert SimpleAgent.should_take_discard(hand, top_discard) == expected_take, (
+            f"{hand} + {top_discard}"
+        )
+        assert len(hand) == 3, "classifying a discard must not change the hand"
+
+
+def test_simple_agent_draw_thresholds_are_adjustable() -> None:
+    hand: Hand = [
+        Card(Suit.Spades, Rank.Five),
+        Card(Suit.Diamonds, Rank.Two),
+        Card(Suit.Clubs, Rank.Three),
+    ]
+    top_discard: Card = Card(Suit.Hearts, Rank.Five)
+
+    assert not SimpleAgent.should_take_discard(hand, top_discard)
+    assert SimpleAgent.should_take_discard(hand, top_discard, DrawThresholds(pair_gain=0))
+
+
+@given(st.lists(from_type(Card), min_size=4, max_size=4, unique=True))
+def test_simple_agent_never_takes_a_discard_it_would_throw_back(cards: list[Card]) -> None:
+    hand, top_discard = cards[:3], cards[3]
+
+    if SimpleAgent.should_take_discard(hand, top_discard):
+        discard_index, _ = SimpleAgent.compute_discard_index([*hand, top_discard])
+        assert discard_index != len(hand)
+
+
+def _round_with_current_hand(hand: Hand, discard_pile: list[Card]) -> Round:
+    game: Game = Game(2)
+    round: Round = game.start_round()
+    round.hands[round.current_index] = hand
+    round.discard_pile = deque(discard_pile)
+    return round
+
+
+def test_simple_agent_draw_takes_useful_discard() -> None:
+    hand: Hand = [
+        Card(Suit.Spades, Rank.Nine),
+        Card(Suit.Spades, Rank.King),
+        Card(Suit.Diamonds, Rank.Four),
+    ]
+    top_discard: Card = Card(Suit.Spades, Rank.Six)
+    round: Round = _round_with_current_hand(hand, [Card(Suit.Hearts, Rank.Two), top_discard])
+
+    card, from_deck = SimpleAgent().draw(round.current_view())
+
+    assert (card, from_deck) == (top_discard, False)
+    assert top_discard in round.current_hand
+
+
+def test_simple_agent_draw_falls_back_to_deck() -> None:
+    hand: Hand = [
+        Card(Suit.Spades, Rank.Nine),
+        Card(Suit.Diamonds, Rank.Ten),
+        Card(Suit.Clubs, Rank.King),
+    ]
+    top_discard: Card = Card(Suit.Hearts, Rank.Two)
+
+    for discard_pile in ([top_discard], []):
+        round: Round = _round_with_current_hand(list(hand), list(discard_pile))
+
+        _, from_deck = SimpleAgent().draw(round.current_view())
+
+        assert from_deck
+        assert list(round.discard_pile) == discard_pile
+
+
+def test_simple_agent_last_turn_discard_keeps_the_highest_hand() -> None:
+    hand: Hand = [
+        Card(Suit.Spades, Rank.Jack),
+        Card(Suit.Spades, Rank.Four),
+        Card(Suit.Spades, Rank.Six),
+        Card(Suit.Diamonds, Rank.Six),
+    ]
+
+    # With turns to come the agent keeps the pair; on the last turn it keeps 20 in spades
+    usual: Round = _round_with_current_hand(list(hand), [])
+    assert SimpleAgent().discard(usual.current_view()) == Card(Suit.Spades, Rank.Four)
+
+    last: Round = _round_with_current_hand(list(hand), [])
+    last.turns_remaining = 1
+    assert SimpleAgent().discard(last.current_view()) == Card(Suit.Diamonds, Rank.Six)
+    assert hand_value(last.current_hand) == 20
+
+
+def test_simple_agent_last_turn_discard_is_never_beaten() -> None:
+    rng = random.Random(0)
+    deck: list[Card] = list(standard_deck())
+
+    for _ in range(300):
+        hand: Hand = rng.sample(deck, 4)
+        index: int = SimpleAgent.last_turn_discard_index(hand)
+        kept: Hand = [card for i, card in enumerate(hand) if i != index]
+        assert hand_value(kept) == SimpleAgent.best_kept_value(hand), hand
+
+        # Where the usual discard already keeps the best hand, it is left alone
+        usual_index, _ = SimpleAgent.compute_discard_index(hand)
+        usual_kept: Hand = [card for i, card in enumerate(hand) if i != usual_index]
+        if hand_value(usual_kept) == hand_value(kept):
+            assert index == usual_index, hand
+
+
+def test_simple_agent_last_turn_draw_weighs_a_certain_gain_against_a_blind_card() -> None:
+    hand: Hand = [
+        Card(Suit.Spades, Rank.King),
+        Card(Suit.Diamonds, Rank.Five),
+        Card(Suit.Clubs, Rank.Three),
+    ]
+    six_of_spades: Card = Card(Suit.Spades, Rank.Six)
+    six_of_diamonds: Card = Card(Suit.Diamonds, Rank.Six)
+
+    # 48 unseen cards add 135 between them: 79 from spades, 36 diamonds, 19 clubs, 1 heart
+    assert SimpleAgent.expected_blind_gain(hand, [six_of_spades]) == pytest.approx(135 / 48)
+
+    # Worth 6 for certain: not enough for the usual rule, plenty on the last turn
+    assert not SimpleAgent.should_take_discard(hand, six_of_spades)
+    assert SimpleAgent.should_take_discard_on_last_turn(hand, six_of_spades)
+    # Worth 1 for certain, less than a blind card is worth
+    assert not SimpleAgent.should_take_discard_on_last_turn(hand, six_of_diamonds)
+
+    for top_discard, expected_from_deck in ((six_of_spades, False), (six_of_diamonds, True)):
+        round: Round = _round_with_current_hand(list(hand), [top_discard])
+        round.turns_remaining = 1
+        _, from_deck = SimpleAgent().draw(round.current_view())
+        assert from_deck == expected_from_deck
+
+    # With turns to come the usual thresholds still apply
+    round = _round_with_current_hand(list(hand), [six_of_spades])
+    _, from_deck = SimpleAgent().draw(round.current_view())
+    assert from_deck
+
+
+def test_simple_agent_blind_gain_ignores_cards_that_cannot_be_in_the_deck() -> None:
+    hand: Hand = [
+        Card(Suit.Spades, Rank.King),
+        Card(Suit.Diamonds, Rank.Five),
+        Card(Suit.Clubs, Rank.Three),
+    ]
+    spades: list[Card] = [card for card in standard_deck() if card.suit == Suit.Spades]
+
+    # With every other spade seen, only 36 + 19 + 1 is left to gain from 37 cards
+    assert SimpleAgent.expected_blind_gain(hand, spades) == pytest.approx(56 / 37)
+
+
+@given(known_flush_hand())
+def test_simple_agent_stops_the_bus_on_strong_flush(hand: Hand) -> None:
+    round: Round = _round_with_current_hand(hand, [])
+
+    stopped: bool = SimpleAgent().stop_the_bus(round.current_view())
+
+    assert stopped == (flush_value(hand) >= STOP_THE_BUS_MINIMUM_FLUSH_VALUE)
+    assert round.bus_is_stopped == stopped
+
+
+@given(known_prile_hand())
+def test_simple_agent_stops_the_bus_on_prile(hand: Hand) -> None:
+    round: Round = _round_with_current_hand(hand, [])
+
+    assert SimpleAgent().stop_the_bus(round.current_view())
+    assert round.bus_is_stopped
+
+
+@given(known_not_flush_hand().filter(lambda h: not is_prile(h)))
+def test_simple_agent_does_not_stop_the_bus_without_flush_or_prile(hand: Hand) -> None:
+    round: Round = _round_with_current_hand(hand, [])
+
+    assert not SimpleAgent().stop_the_bus(round.current_view())
+    assert not round.bus_is_stopped
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_simple_agents_play_a_full_game(seed: int) -> None:
+    import random
+
+    random.seed(seed)
+    agents: list[SimpleAgent] = [SimpleAgent() for _ in range(4)]
+
+    winner: int = Driver(agents).drive()
+
+    assert winner == NO_WINNER or winner in range(len(agents))

@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Stop the Bus</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1 id="title">Stop the Bus</h1>
+    <span class="sub" id="sub"></span>
+  </header>
+  <main id="main"></main>
+  <div class="actions" id="actions"></div>
+  <footer>
+    <span class="status" id="status" role="status"></span>
+    <span class="links"><a id="again" href="./">New game</a><a href="../">All games</a></span>
+  </footer>
+</div>
+<script src="../assets/room.js"></script>
+<script>
+"use strict";
+// Stop the Bus: how one person's view of the game is drawn. The waiting room, the cards and the
+// conversation with the server are in room.js.
+function moveInto(node, move) {
+  if (!move) { node.append(el("span", "dim", "yet to play this round")); return; }
+  if (!move.threw) node.append(move.source === "discard" ? "took " : "drew from the deck", move.source === "discard" ? chip(move.took) : "");
+  else if (move.source === "discard") node.append("took ", chip(move.took), ", threw ", chip(move.threw));
+  else if (move.source === "deck") node.append("drew from the deck, threw ", chip(move.threw));
+  else node.append("opened by throwing ", chip(move.threw));
+}
+
+function renderTable(main) {
+  const inPlay = ["draw", "discard", "stop"].includes(view.phase);
+  const bus = el("p", "bus" + (view.stopped_by !== null ? " stopped" : ""));
+  bus.textContent = view.stopped_by === null ? "Nobody has stopped the bus."
+    : nameOf(view.stopped_by) + " stopped the bus." + (inPlay ? " Everyone else gets one more turn." : "");
+  main.append(bus);
+
+  const table = el("section", "block tight");
+  table.append(el("span", "label", "The table"));
+  const n = view.seats.length;
+  for (let step = 1; step < n; step++) {
+    const seat = (view.you + step) % n, s = view.seats[seat];
+    const row = el("div", "seat" + (inPlay && view.current === seat ? " turn" : "")), who = el("div", "who", s.name), did = el("div", "did");
+    who.append(el("small", null, (s.kind === "bot" ? "agent · " : "") + lives(s.lives)));
+    if (s.lives === 0 && !s.playing) did.append(el("span", "dim", "out of the game"));
+    else moveInto(did, s.move);
+    if (view.stopped_by === seat) did.append(" ", el("span", "tag", "stopped the bus"));
+    if (s.holds.length) {
+      const h = el("div", "dim"); h.append("still holds ");
+      s.holds.forEach((c, i) => { if (i) h.append(" "); h.append(chip(c)); });
+      did.append(h);
+    }
+    row.append(who, did); table.append(row);
+  }
+  main.append(table);
+}
+
+function renderHand(main) {
+  const me = view.seats[view.you];
+  const hand = el("section", "block");
+  const lr = el("div", "label-row");
+  lr.append(el("span", "label", "Your hand"), el("span", "sub", lives(me.lives)));
+  hand.append(lr);
+  if (!view.hand.length) { hand.append(el("p", "note", me.lives === 0 ? "You are out of lives. You can keep watching." : "No cards.")); main.append(hand); return; }
+  const mine = view.current === view.you;
+  const cards = el("div", "cards");
+  view.hand.forEach(c => cards.append(cardEl(c, mine && view.phase === "discard" ? () => act({ type: "discard", card: c }) : null, c === view.drawn ? "new" : "")));
+  hand.append(cards);
+  const pile = el("div", "pile-row");
+  if (view.top) pile.append("Top of the discard pile", chip(view.top)); else pile.append("The discard pile is empty.");
+  hand.append(pile);
+  main.append(hand);
+}
+
+function renderTurn(actions) {
+  const mine = view.current === view.you;
+  if (!mine) {
+    actions.append(el("p", "wait", "Waiting for " + view.seats[view.current].name + "…")); return;
+  }
+  if (view.phase === "draw") {
+    actions.append(el("h2", null, view.stopped_by !== null ? "Your last turn: draw a card" : "Your turn: draw a card"));
+    const two = el("div", "two");
+    const take = button("pile", () => act({ type: "draw", source: "discard" }), !view.top);
+    const tt = el("span"); tt.append(el("b", null, view.top ? "Take the " + cardText(view.top) : "Nothing to take"), el("small", null, "discard pile"));
+    take.append(view.top ? cardEl(view.top) : el("div", "card"), tt);
+    const deck = button("pile", () => act({ type: "draw", source: "deck" }));
+    const dt = el("span"); dt.append(el("b", null, "Draw a card"), el("small", null, "from the deck"));
+    deck.append(el("div", "card back"), dt);
+    two.append(take, deck); actions.append(two);
+  } else if (view.phase === "discard") {
+    actions.append(el("h2", null, "Throw a card"));
+    actions.append(el("p", "note", view.drawn ? "You picked up the " + cardText(view.drawn) + ". Tap the card in your hand that you want to throw." : "You open the round. Tap the card in your hand that you want to throw."));
+  } else {
+    actions.append(el("h2", null, "Stop the bus?"));
+    actions.append(el("p", "note", "Your hand is worth " + view.value + ". If you stop, everyone else gets one more turn."));
+    const two = el("div", "two");
+    const stop = button("choice", () => act({ type: "stop", stop: true })); stop.append(el("b", null, "Stop the bus"));
+    const go = button("choice", () => act({ type: "stop", stop: false })); go.append(el("b", null, "Keep playing"));
+    two.append(stop, go); actions.append(two);
+  }
+}
+
+function renderShowdown(main, actions) {
+  const sd = view.showdown, block = el("section", "block tight");
+  block.append(el("span", "label", "Round " + view.round_number + ": the hands"));
+  const best = Math.max(...Object.values(sd.values));
+  view.seats.forEach((s, seat) => {
+    const hand = sd.hands[String(seat)];
+    if (!hand) return;
+    const row = el("div", "show"), cs = el("div");
+    hand.forEach((c, i) => { if (i) cs.append(" "); cs.append(chip(c)); });
+    row.append(el("div", "who", nameOf(seat)), cs, el("div", "pts", String(sd.values[String(seat)]) + (sd.priles.includes(seat) ? " prile" : "")));
+    const lost = sd.lives_before[seat] - sd.lives_after[seat];
+    if (lost > 0) row.append(el("div", "lost", "loses " + lives(lost) + (sd.lives_after[seat] === 0 ? " and is out" : ", " + sd.lives_after[seat] + " left")));
+    else if (sd.values[String(seat)] === best) row.append(el("div", "lost dim", "best hand"));
+    block.append(row);
+  });
+  main.append(block);
+
+  if (view.phase === "round_over") {
+    actions.append(textButton("btn primary", "Deal the next round", () => send({ op: "next", round_number: view.round_number })));
+    if (view.seats.filter(s => s.kind === "human").length > 1) actions.append(el("p", "note", "Anyone can deal."));
+  } else {
+    const winner = view.winner === null ? "Nobody is left standing." : (view.winner === view.you ? "You win the game!" : view.seats[view.winner].name + " wins the game.");
+    const humansLeft = view.seats.some(s => s.kind === "human" && s.lives > 0);
+    actions.append(el("p", "say", humansLeft || view.winner !== null ? winner : "No people are left in. The agents win."));
+    actions.append(textButton("btn primary", "Play again", () => send({ op: "again", games_played: view.games_played })));
+  }
+}
+
+startRoom({
+  kind: "stopbus",
+  name: "Stop the Bus",
+  blurb: "Three cards each: build the best flush or a prile, and stop the bus when you think you are ahead. The agents follow the house rules.",
+  settings: [{ id: "lives", label: "Starting lives", min: 1, max: 9, value: 5 }],
+  maxPlayers: 8,
+  subtitle: v => "Round " + v.round_number,
+  waiting: v => v.phase === "round_over" || v.phase === "game_over" || v.current !== v.you,
+  render(main, actions) {
+    renderTable(main);
+    if (view.phase === "round_over" || view.phase === "game_over") renderShowdown(main, actions);
+    else { renderHand(main); renderTurn(actions); }
+  },
+});
+</script>
+</body>
+</html>

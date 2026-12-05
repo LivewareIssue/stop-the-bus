@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Trumps</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1 id="title">Trumps</h1>
+    <span class="sub" id="sub"></span>
+  </header>
+  <main id="main"></main>
+  <div class="actions" id="actions"></div>
+  <footer>
+    <span class="status" id="status" role="status"></span>
+    <span class="links"><a id="again" href="./">New game</a><a href="../">All games</a></span>
+  </footer>
+</div>
+<script src="../assets/room.js"></script>
+<script>
+"use strict";
+// Trumps (knockout whist): how one person's view of the game is drawn. The waiting room, the
+// cards and the conversation with the server are in room.js.
+const RANKS = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"];
+const STATUS_TAG = { dog: "dog’s chance", blind: "blind dog’s chance", out: "out" };
+const CHANGES = {
+  "in>dog": "no tricks: a dog’s chance next hand",
+  "in>out": "no tricks: out",
+  "dog>in": "won a trick: back in",
+  "blind>in": "won a trick: back in",
+  "dog>blind": "no trick: a blind dog’s chance next hand",
+  "dog>out": "no trick: out",
+  "blind>out": "no trick: out",
+};
+
+function strength(code) { return RANKS.indexOf(parse(code).rank); }
+function beats(card, best, trumps) {
+  if (parse(card).suit === parse(best).suit) return strength(card) > strength(best);
+  return parse(card).suit === trumps;
+}
+function bestPlay(plays, trumps) { return plays.reduce((best, play) => (beats(play.card, best.card, trumps) ? play : best)); }
+function suitSpan(letter, cls) {
+  const n = el("span", (cls || "") + (SUITS[letter][2] ? " red" : ""), SUITS[letter][0]);
+  n.setAttribute("role", "img"); n.setAttribute("aria-label", SUITS[letter][1]);
+  return n;
+}
+function cards(n) { return n + (n === 1 ? " card" : " cards"); }
+function tricks(n) { return n + (n === 1 ? " trick" : " tricks"); }
+function inPlay() { return view.phase === "trumps" || view.phase === "play"; }
+function possessive(seat) { return seat === view.you ? "Your" : view.seats[seat].name + "’s"; }
+
+function renderTop(main) {
+  const line = el("p", "bus trumps-line");
+  const right = el("span");
+  if (view.trumps) {
+    right.append("Trumps ", suitSpan(view.trumps, "suit-big"));
+    if (view.turn_up) right.append(" ", el("small", "dim", "turned up "), chip(view.turn_up));
+  } else right.append(nameOf(view.chooser) + (view.chooser === view.you ? " choose trumps" : " chooses trumps"));
+  line.append(el("span", null, "Hand of " + cards(view.hand_size)), right);
+  main.append(line);
+}
+
+function renderSeats(main) {
+  const table = el("section", "block tight");
+  table.append(el("span", "label", "The table"));
+  const n = view.seats.length;
+  for (let step = 1; step < n; step++) {
+    const seat = (view.you + step) % n, s = view.seats[seat];
+    const row = el("div", "seat" + (inPlay() && view.turn === seat ? " turn" : "")), who = el("div", "who", s.name), did = el("div", "did tagline");
+    if (s.kind === "bot") who.append(el("small", null, "agent"));
+    if (s.status === "out") did.append(el("span", "dim", "out of the game"));
+    else {
+      did.append(el("span", null, tricks(s.tricks)));
+      if (STATUS_TAG[s.status]) did.append(el("span", "tag", STATUS_TAG[s.status]));
+      if (view.dealer === seat) did.append(el("span", "tag calm", "dealer"));
+    }
+    row.append(who, did); table.append(row);
+  }
+  main.append(table);
+}
+
+function playedCards(plays, winner) {
+  const row = el("div", "played");
+  for (const play of plays) {
+    const fig = el("figure", play.seat === winner ? "best" : "");
+    fig.append(cardEl(play.card), el("figcaption", null, nameOf(play.seat)));
+    row.append(fig);
+  }
+  return row;
+}
+
+function renderTrick(main) {
+  if (view.phase !== "play") return;
+  const block = el("section", "block");
+  block.append(el("span", "label", "This trick"));
+  if (view.trick.length) block.append(playedCards(view.trick, bestPlay(view.trick, view.trumps).seat));
+  else block.append(el("p", "note", nameOf(view.turn) + (view.turn === view.you ? " lead." : " leads.")));
+  for (const seat of view.held) block.append(el("p", "note", nameOf(seat) + (seat === view.you ? " are" : " is") + " holding a dog’s chance for later."));
+  if (view.last_trick) {
+    const last = el("p", "note"); last.append("Last trick: ");
+    view.last_trick.plays.forEach((play, i) => { if (i) last.append(" "); last.append(chip(play.card)); });
+    last.append(", won by " + nameOf(view.last_trick.winner) + ".");
+    block.append(last);
+  }
+  main.append(block);
+}
+
+function renderHand(main) {
+  const me = view.seats[view.you], mine = view.phase === "play" && view.turn === view.you;
+  const hand = el("section", "block");
+  const lr = el("div", "label-row");
+  lr.append(el("span", "label", "Your hand"), el("span", "sub", me.status === "out" ? "out" : tricks(me.tricks) + (STATUS_TAG[me.status] ? " · " + STATUS_TAG[me.status] : "")));
+  hand.append(lr);
+  const row = el("div", "cards hand-wide");
+  if (me.status === "out") hand.append(el("p", "note", "You are out. You can keep watching."));
+  else if (view.blind) { const c = el("div", "card face-down"); c.setAttribute("role", "img"); c.setAttribute("aria-label", "A card you may not look at"); row.append(c); hand.append(row, el("p", "note", "Your blind dog’s chance: one card, and you may not look at it.")); }
+  else if (!view.hand.length) hand.append(el("p", "note", "You have played your card."));
+  else {
+    view.hand.forEach(c => {
+      const ok = mine && view.legal.includes(c);
+      row.append(cardEl(c, ok ? () => act({ type: "play", card: c }) : null, mine && !ok ? "dim" : ""));
+    });
+    hand.append(row);
+  }
+  main.append(hand);
+}
+
+function renderTurn(actions) {
+  if (view.turn !== view.you) {
+    actions.append(el("p", "wait", "Waiting for " + view.seats[view.turn].name + (view.phase === "trumps" ? " to choose trumps…" : "…")));
+    return;
+  }
+  if (view.phase === "trumps") {
+    actions.append(el("h2", null, "You took most tricks: choose trumps"));
+    const keys = el("div", "suit-keys");
+    Object.keys(SUITS).forEach(letter => {
+      const b = button("key" + (SUITS[letter][2] ? " red" : ""), () => act({ type: "trumps", suit: letter }));
+      b.textContent = SUITS[letter][0]; b.setAttribute("aria-label", SUITS[letter][1]); keys.append(b);
+    });
+    actions.append(keys);
+    return;
+  }
+  const lastTrick = view.seats.some(s => s.status === "in" && s.cards === 1);
+  if (view.can_hold) {
+    actions.append(el("h2", null, view.blind ? "Your blind dog’s chance" : "Your dog’s chance"));
+    actions.append(el("p", "note", (lastTrick ? "This is the last trick of the hand. " : "") + (view.blind ? "Play your hidden card on this trick, or hold it for a later one." : "Tap your card to play it on this trick, or hold it for a later one.")));
+    const two = el("div", "two");
+    if (view.blind) two.append(textButton("btn primary", "Play it now", () => act({ type: "play" })));
+    two.append(textButton("btn", "Hold it for later", () => act({ type: "hold" })));
+    actions.append(two);
+    return;
+  }
+  actions.append(el("h2", null, view.trick.length ? "Your turn" : "Your lead"));
+  const led = view.trick.length ? parse(view.trick[0].card).suit : null;
+  const mustFollow = led && view.legal.every(c => parse(c).suit === led);
+  actions.append(el("p", "note", mustFollow ? "Tap a card. You have to follow " + SUITS[led][1] + "." : "Tap any card in your hand."));
+}
+
+function renderResult(main, actions) {
+  const sum = view.summary, block = el("section", "block tight");
+  block.append(el("span", "label", "Hand of " + cards(sum.hand_size) + ": the result"));
+  view.seats.forEach((s, seat) => {
+    if (sum.before[seat] === "out") return;
+    const row = el("div", "show");
+    row.append(el("div", "who", nameOf(seat)), el("div", null, tricks(sum.tricks[seat])), el("div", "pts", ""));
+    const change = CHANGES[sum.before[seat] + ">" + sum.after[seat]];
+    if (change) row.append(el("div", "lost" + (sum.after[seat] === "in" ? " dim" : ""), change));
+    block.append(row);
+  });
+  main.append(block);
+
+  if (sum.cut.length) {
+    const cut = el("section", "block");
+    cut.append(el("span", "label", "Tied for most tricks: the cut"));
+    sum.cut.forEach((round, i) => {
+      const p = el("p", "note");
+      if (i) p.append("Equal lowest, so they cut again: ");
+      Object.keys(round).forEach((seat, k) => { if (k) p.append(", "); p.append(nameOf(Number(seat)) + " ", chip(round[seat])); });
+      p.append("."); cut.append(p);
+    });
+    cut.append(el("p", "note", "Ace is high and the lowest card chooses."));
+    main.append(cut);
+  }
+
+  if (view.phase === "hand_over") {
+    actions.append(el("p", "wait", nameOf(sum.chooser) + (sum.chooser === view.you ? " choose" : " chooses") + " trumps for the next hand."));
+    actions.append(textButton("btn primary", "Deal the next hand (" + cards(sum.hand_size - 1) + ")", () => send({ op: "next", hand_number: view.hand_number })));
+  } else {
+    actions.append(el("p", "say", view.winner === view.you ? "You win the game!" : view.seats[view.winner].name + " wins the game."));
+    actions.append(textButton("btn primary", "Play again", () => send({ op: "again", games_played: view.games_played })));
+  }
+}
+
+startRoom({
+  kind: "trumps",
+  name: "Trumps",
+  blurb: "Knockout whist: seven cards each, then one fewer every hand. Take no trick and you are out, unless you still have a dog’s chance.",
+  settings: [],
+  maxPlayers: 7,
+  subtitle: v => "Hand " + v.hand_number + " of 7" + (v.trumps ? " \u00b7 trumps " + SUITS[v.trumps][0] : ""),
+  waiting: v => v.phase === "hand_over" || v.phase === "game_over" || v.turn !== v.you,
+  render(main, actions) {
+    renderTop(main);
+    renderSeats(main);
+    if (view.phase === "hand_over" || view.phase === "game_over") renderResult(main, actions);
+    else { renderTrick(main); renderHand(main); renderTurn(actions); }
+  },
+});
+</script>
+</body>
+</html>

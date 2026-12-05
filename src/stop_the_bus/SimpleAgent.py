@@ -1,9 +1,12 @@
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from enum import Enum, auto
 from typing import cast
 
 from stop_the_bus.Card import Card, Rank, Suit
 from stop_the_bus.Datalog import Atom, Database, Inequality, Rule, query
+from stop_the_bus.Deck import standard_deck
 from stop_the_bus.Game import STOP_THE_BUS_HAND_VALUE_THRESHOLD, View
 from stop_the_bus.Hand import (
     Hand,
@@ -16,11 +19,61 @@ from stop_the_bus.Hand import (
     compute_rank_to_card_indices,
     compute_ranks_with_single_cards,
     database_from_hand,
+    flush_value,
+    hand_value,
+    is_flush,
+    is_prile,
 )
 
 log: logging.Logger = logging.getLogger(__name__)
 
 PRILE_SIZE: int = 3
+
+# The lowest flush the agent will stop the bus on. A prile always stops the bus.
+# This is the lowest flush the rules allow: against three agents that waited for 23, an agent
+# stopping on 21 won 27.4% of four-player games instead of 25% (about 9,900 games).
+STOP_THE_BUS_MINIMUM_FLUSH_VALUE: int = STOP_THE_BUS_HAND_VALUE_THRESHOLD
+
+
+class DiscardUse(Enum):
+    """What the top card of the discard pile would do for a hand if it was picked up."""
+
+    THROWN_BACK = auto()  # The discard logic would discard it again straight away
+    PRILE = auto()  # It completes a prile
+    FLUSH_UPGRADE = auto()  # It replaces a lower card in a flush we already hold
+    FLUSH_MADE = auto()  # It turns two suited cards into a flush
+    PAIR = auto()  # It pairs a card that we keep
+    SUITED = auto()  # It joins a card of the same suit that we keep
+    SINGLE = auto()  # It is kept, but shares no rank or suit with the rest of the hand
+
+
+@dataclass(frozen=True)
+class DrawThresholds:
+    """What the top card of the discard pile has to do for a hand before the agent picks it up
+    rather than drawing blind from the deck.
+
+    A card that completes a prile is always picked up. A card that the discard logic would
+    throw straight back never is.
+
+    The defaults are fitted to one player's answers to 35 context-free questions, so treat
+    them as provisional.
+    """
+
+    # Minimum gain in hand value when the card replaces a lower card in a flush we hold
+    flush_upgrade_gain: int = 2
+    # Minimum value of the flush the card completes. By default, a flush that can stop the bus
+    flush_made_value: int = STOP_THE_BUS_HAND_VALUE_THRESHOLD
+    # Minimum gain in hand value when the card makes a pair
+    pair_gain: int = 3
+    # Ranks that are always worth pairing, whatever the gain
+    always_pair_ranks: frozenset[Rank] = frozenset({Rank.Ace})
+    # Minimum gain in hand value when the card joins one card of the same suit
+    suited_gain: int = 7
+    # Minimum gain in hand value when the card shares no rank or suit with the rest of the hand
+    single_gain: int = 5
+
+
+DEFAULT_DRAW_THRESHOLDS: DrawThresholds = DrawThresholds()
 
 PAIR_IN_SHORT_SUITS: Rule = Rule(
     head=Atom(
@@ -232,18 +285,142 @@ class SimpleAgent:
     next_draw_function: DrawFunction | None = None
 
     def draw(self, view: View) -> tuple[Card, bool]:
-        if self.next_draw_function is not None:
-            if self.next_draw_function(view):
-                return (view.round.draw_from_deck(), True)
-            else:
-                return (view.round.draw_from_discard(), False)
+        # A draw function returns True to draw from the deck, False to take the top discard
+        draw_function: DrawFunction = self.next_draw_function or SimpleAgent.draw_default
 
-        log.warning("No next_draw_function set, defaulting to drawing from deck")
-        return (view.round.draw_from_deck(), True)
+        if draw_function(view):
+            return (view.round.draw_from_deck(), True)
+
+        return (view.round.draw_from_discard(), False)
+
+    @staticmethod
+    def classify_discard(hand: Hand, top_discard: Card) -> tuple[DiscardUse, int]:
+        """Work out what picking up the top discard would do for the hand, and how much it
+        would add to the hand's value once the discard logic has thrown a card away."""
+        candidate_hand: Hand = [*hand, top_discard]
+        discard_index, _ = SimpleAgent.compute_discard_index(candidate_hand)
+
+        if discard_index == len(hand):
+            return (DiscardUse.THROWN_BACK, 0)
+
+        kept_from_hand: Hand = [card for i, card in enumerate(hand) if i != discard_index]
+        kept_hand: Hand = [*kept_from_hand, top_discard]
+        gain: int = hand_value(kept_hand) - hand_value(hand)
+
+        if is_prile(kept_hand):
+            return (DiscardUse.PRILE, gain)
+
+        if is_flush(kept_hand):
+            return (DiscardUse.FLUSH_UPGRADE if is_flush(hand) else DiscardUse.FLUSH_MADE, gain)
+
+        if any(card.rank == top_discard.rank for card in kept_from_hand):
+            return (DiscardUse.PAIR, gain)
+
+        if any(card.suit == top_discard.suit for card in kept_from_hand):
+            return (DiscardUse.SUITED, gain)
+
+        return (DiscardUse.SINGLE, gain)
+
+    @staticmethod
+    def should_take_discard(
+        hand: Hand, top_discard: Card, thresholds: DrawThresholds = DEFAULT_DRAW_THRESHOLDS
+    ) -> bool:
+        use, gain = SimpleAgent.classify_discard(hand, top_discard)
+
+        match use:
+            # e.g. [5S, 5D, KC] + 5H
+            case DiscardUse.PRILE:
+                return True
+
+            # e.g. [4S, 9S, KS] + 7S -> gain of 3
+            case DiscardUse.FLUSH_UPGRADE:
+                return gain >= thresholds.flush_upgrade_gain
+
+            # e.g. [9S, KS, 4D] + 6S -> a flush worth 25
+            case DiscardUse.FLUSH_MADE:
+                return hand_value(hand) + gain >= thresholds.flush_made_value
+
+            # e.g. [7S, 3D, 6C] + 7D -> gain of 3, or [AS, 7D, 4C] + AH -> a pair of aces
+            case DiscardUse.PAIR:
+                return (
+                    top_discard.rank in thresholds.always_pair_ranks or gain >= thresholds.pair_gain
+                )
+
+            # e.g. [9S, 6D, 4C] + KS -> gain of 10
+            case DiscardUse.SUITED:
+                return gain >= thresholds.suited_gain
+
+            # e.g. [2S, 4D, 6C] + AH -> gain of 5
+            case DiscardUse.SINGLE:
+                return gain >= thresholds.single_gain
+
+            case DiscardUse.THROWN_BACK:
+                return False
+
+    @staticmethod
+    def best_kept_value(hand: Hand) -> int:
+        """The value of the best hand left after throwing one card away."""
+        return max(hand_value(hand[:i] + hand[i + 1 :]) for i in range(len(hand)))
+
+    @staticmethod
+    def last_turn_discard_index(hand: Hand) -> int:
+        """Once the bus is stopped this is the last turn, so only the final hand counts:
+        keep the three cards worth the most, whatever they might have become later.
+        e.g. [JS, 4S, 6S, 6D] -> discard 6D to hold 20 in spades, not the pair of sixes
+        """
+        values: list[int] = [hand_value(hand[:i] + hand[i + 1 :]) for i in range(len(hand))]
+        best: int = max(values)
+        usual_index, _ = SimpleAgent.compute_discard_index(hand)
+        return usual_index if values[usual_index] == best else values.index(best)
+
+    @staticmethod
+    def expected_blind_gain(hand: Hand, seen: Iterable[Card] = ()) -> float:
+        """How much one card off the deck adds to the hand on average, keeping the best three
+        cards afterwards. Cards the player has seen elsewhere cannot be in the deck."""
+        gone: set[Card] = {*hand, *seen}
+        value: int = hand_value(hand)
+        gains: list[int] = [
+            max(0, SimpleAgent.best_kept_value([*hand, card]) - value)
+            for card in standard_deck()
+            if card not in gone
+        ]
+        return sum(gains) / len(gains) if gains else 0.0
+
+    @staticmethod
+    def last_turn_gain(hand: Hand, top_discard: Card) -> int:
+        """What picking up the top discard adds to the final hand."""
+        return SimpleAgent.best_kept_value([*hand, top_discard]) - hand_value(hand)
+
+    @staticmethod
+    def should_take_discard_on_last_turn(
+        hand: Hand, top_discard: Card, seen: Iterable[Card] = ()
+    ) -> bool:
+        """On the last turn, take the top discard when the certain gain is at least what a blind
+        card is worth on average. The usual thresholds look ahead to turns that will not come."""
+        gain: int = SimpleAgent.last_turn_gain(hand, top_discard)
+        blind: float = SimpleAgent.expected_blind_gain(hand, [top_discard, *seen])
+        return gain > 0 and gain >= blind
+
+    @staticmethod
+    def draw_default(view: View) -> bool:
+        if not view.discard_pile:
+            return True
+
+        top_discard: Card = view.discard_pile[-1]
+        if view.bus_is_stopped:
+            seen: list[Card] = [
+                *view.discard_pile,
+                *(card for held in view.certain_holds.values() for card in held),
+            ]
+            return not SimpleAgent.should_take_discard_on_last_turn(view.hand, top_discard, seen)
+
+        return not SimpleAgent.should_take_discard(view.hand, top_discard)
 
     @staticmethod
     def draw_flush(view: View) -> bool:
-        raise NotImplementedError()
+        # Holding a flush, the only discard worth taking is a higher card of the same suit,
+        # which the default draw logic already handles as a flush upgrade
+        return SimpleAgent.draw_default(view)
 
     @staticmethod
     def compute_discard_index(hand: Hand) -> tuple[int, DrawFunction | None]:
@@ -553,8 +730,19 @@ class SimpleAgent:
                 raise Exception("Invalid hand")
 
     def discard(self, view: View) -> Card:
+        if view.bus_is_stopped:
+            self.next_draw_function = None
+            return view.round.discard(SimpleAgent.last_turn_discard_index(view.hand))
+
         discard_index, self.next_draw_function = SimpleAgent.compute_discard_index(view.hand)
         return view.round.discard(discard_index)
 
     def stop_the_bus(self, view: View) -> bool:
-        raise NotImplementedError()
+        if not view.can_stop_the_bus:
+            return False
+
+        hand: Hand = view.hand
+        if is_prile(hand) or flush_value(hand) >= STOP_THE_BUS_MINIMUM_FLUSH_VALUE:
+            return view.round.stop_the_bus()
+
+        return False
