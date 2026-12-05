@@ -18,3 +18,7 @@ logs/
 .hypothesis/
 
 model.pt
+# Training output: recorded games, PyTorch files and run folders (exports live in models/)
+training/data/
+training/checkpoints/
+training/runs/
