@@ -134,6 +134,9 @@ const USE_TEXT = {
   SUITED: a => "it adds " + a.gain + " to a suit",
   SINGLE: a => "a lone card worth " + a.gain + " more",
   THROWN_BACK: () => "the agent would throw it straight back",
+  LAST_TURN: a => a.action === "take" ? "it is your last turn and it adds " + a.gain + " for certain"
+    : a.gain > 0 ? "it adds " + a.gain + ", but on your last turn a blind card is worth " + a.blind + " on average"
+    : "it does not improve your hand",
 };
 const STORE_KEY = "stb-tracker-v1";
 const ME = 0;                       // you are always seat 0; opponents follow in play order

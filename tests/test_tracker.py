@@ -92,11 +92,39 @@ def test_discard_advice() -> None:
     assert body["value"] == 33
 
 
+def test_draw_advice_on_the_last_turn_weighs_a_certain_gain_against_a_blind_card() -> None:
+    # A blind card adds 2.8 on average to this hand. The usual rule wants 7 from a suited card.
+    hand: list[str] = ["KS", "5D", "3C"]
+
+    _, usual = advise({"phase": "draw", "hand": hand, "top": "6S"})
+    _, last = advise({"phase": "draw", "hand": hand, "top": "6S", "bus_stopped": True})
+    _, small = advise({"phase": "draw", "hand": hand, "top": "6D", "bus_stopped": True})
+
+    assert (usual["action"], usual["use"], usual["gain"]) == ("deck", "SUITED", 6)
+    assert (last["action"], last["use"], last["gain"], last["blind"]) == (
+        "take",
+        "LAST_TURN",
+        6,
+        2.8,
+    )
+    assert (small["action"], small["use"], small["gain"]) == ("deck", "LAST_TURN", 1)
+
+
+def test_discard_advice_on_the_last_turn_keeps_the_highest_hand() -> None:
+    hand: list[str] = ["JS", "4S", "6S", "6D"]
+
+    _, usual = advise({"phase": "discard", "hand": hand})
+    _, last = advise({"phase": "discard", "hand": hand, "bus_stopped": True})
+
+    assert (usual["discard"], usual["value"]) == ("4S", 16)
+    assert (last["discard"], last["value"]) == ("6D", 20)
+
+
 @pytest.mark.parametrize(
     ("hand", "bus_stopped", "can_stop", "stop"),
     [
         (["6D", "7D", "KD"], False, True, True),
-        (["5S", "7S", "9S"], False, True, False),
+        (["5S", "7S", "9S"], False, True, True),
         (["2D", "2C", "2H"], False, True, True),
         (["6D", "7D", "KD"], True, False, False),
         (["6D", "7D", "KC"], False, False, False),

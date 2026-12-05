@@ -1,3 +1,4 @@
+import random
 from collections import deque
 from collections.abc import Sequence
 from typing import cast
@@ -1404,6 +1405,83 @@ def test_simple_agent_draw_falls_back_to_deck() -> None:
 
         assert from_deck
         assert list(round.discard_pile) == discard_pile
+
+
+def test_simple_agent_last_turn_discard_keeps_the_highest_hand() -> None:
+    hand: Hand = [
+        Card(Suit.Spades, Rank.Jack),
+        Card(Suit.Spades, Rank.Four),
+        Card(Suit.Spades, Rank.Six),
+        Card(Suit.Diamonds, Rank.Six),
+    ]
+
+    # With turns to come the agent keeps the pair; on the last turn it keeps 20 in spades
+    usual: Round = _round_with_current_hand(list(hand), [])
+    assert SimpleAgent().discard(usual.current_view()) == Card(Suit.Spades, Rank.Four)
+
+    last: Round = _round_with_current_hand(list(hand), [])
+    last.turns_remaining = 1
+    assert SimpleAgent().discard(last.current_view()) == Card(Suit.Diamonds, Rank.Six)
+    assert hand_value(last.current_hand) == 20
+
+
+def test_simple_agent_last_turn_discard_is_never_beaten() -> None:
+    rng = random.Random(0)
+    deck: list[Card] = list(standard_deck())
+
+    for _ in range(300):
+        hand: Hand = rng.sample(deck, 4)
+        index: int = SimpleAgent.last_turn_discard_index(hand)
+        kept: Hand = [card for i, card in enumerate(hand) if i != index]
+        assert hand_value(kept) == SimpleAgent.best_kept_value(hand), hand
+
+        # Where the usual discard already keeps the best hand, it is left alone
+        usual_index, _ = SimpleAgent.compute_discard_index(hand)
+        usual_kept: Hand = [card for i, card in enumerate(hand) if i != usual_index]
+        if hand_value(usual_kept) == hand_value(kept):
+            assert index == usual_index, hand
+
+
+def test_simple_agent_last_turn_draw_weighs_a_certain_gain_against_a_blind_card() -> None:
+    hand: Hand = [
+        Card(Suit.Spades, Rank.King),
+        Card(Suit.Diamonds, Rank.Five),
+        Card(Suit.Clubs, Rank.Three),
+    ]
+    six_of_spades: Card = Card(Suit.Spades, Rank.Six)
+    six_of_diamonds: Card = Card(Suit.Diamonds, Rank.Six)
+
+    # 48 unseen cards add 135 between them: 79 from spades, 36 diamonds, 19 clubs, 1 heart
+    assert SimpleAgent.expected_blind_gain(hand, [six_of_spades]) == pytest.approx(135 / 48)
+
+    # Worth 6 for certain: not enough for the usual rule, plenty on the last turn
+    assert not SimpleAgent.should_take_discard(hand, six_of_spades)
+    assert SimpleAgent.should_take_discard_on_last_turn(hand, six_of_spades)
+    # Worth 1 for certain, less than a blind card is worth
+    assert not SimpleAgent.should_take_discard_on_last_turn(hand, six_of_diamonds)
+
+    for top_discard, expected_from_deck in ((six_of_spades, False), (six_of_diamonds, True)):
+        round: Round = _round_with_current_hand(list(hand), [top_discard])
+        round.turns_remaining = 1
+        _, from_deck = SimpleAgent().draw(round.current_view())
+        assert from_deck == expected_from_deck
+
+    # With turns to come the usual thresholds still apply
+    round = _round_with_current_hand(list(hand), [six_of_spades])
+    _, from_deck = SimpleAgent().draw(round.current_view())
+    assert from_deck
+
+
+def test_simple_agent_blind_gain_ignores_cards_that_cannot_be_in_the_deck() -> None:
+    hand: Hand = [
+        Card(Suit.Spades, Rank.King),
+        Card(Suit.Diamonds, Rank.Five),
+        Card(Suit.Clubs, Rank.Three),
+    ]
+    spades: list[Card] = [card for card in standard_deck() if card.suit == Suit.Spades]
+
+    # With every other spade seen, only 36 + 19 + 1 is left to gain from 37 cards
+    assert SimpleAgent.expected_blind_gain(hand, spades) == pytest.approx(56 / 37)
 
 
 @given(known_flush_hand())

@@ -130,6 +130,20 @@ def advise(payload: object) -> dict[str, Any]:
             if top_discard in hand:
                 raise ValueError("The top discard is already in the hand")
 
+            if bus_stopped:
+                # The last turn: a certain gain is weighed against what a blind card is worth
+                last_gain: int = SimpleAgent.last_turn_gain(hand, top_discard)
+                blind: float = SimpleAgent.expected_blind_gain(hand, [top_discard])
+                last_take: bool = SimpleAgent.should_take_discard_on_last_turn(hand, top_discard)
+                return {
+                    "phase": "draw",
+                    "action": "take" if last_take else "deck",
+                    "use": "LAST_TURN",
+                    "gain": last_gain,
+                    "blind": round(blind, 1),
+                    "value": hand_value(hand),
+                }
+
             use, gain = SimpleAgent.classify_discard(hand, top_discard)
             take: bool = SimpleAgent.should_take_discard(hand, top_discard)
             return {
@@ -144,7 +158,10 @@ def advise(payload: object) -> dict[str, Any]:
             if len(hand) != 4:
                 raise ValueError("Discarding needs a hand of 4 cards")
 
-            discard_index, _ = SimpleAgent.compute_discard_index(hand)
+            if bus_stopped:
+                discard_index: int = SimpleAgent.last_turn_discard_index(hand)
+            else:
+                discard_index, _ = SimpleAgent.compute_discard_index(hand)
             kept: Hand = [card for i, card in enumerate(hand) if i != discard_index]
             return {
                 "phase": "discard",
