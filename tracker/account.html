@@ -120,14 +120,13 @@ function show(nextTab, who) {
   history.replaceState(null, "", address); load();
 }
 function draw() {
-  const main = document.getElementById("main"), me = Accounts.current(), back = Accounts.wayBack(), account = tab === "everyone" ? null : found || (whose ? null : me);
+  const main = document.getElementById("main"), me = Accounts.current(), back = Accounts.wayBack();
   main.replaceChildren();
   if (back) { const a = el("a", "btn", "Back to your game"); a.href = back; main.append(a); }
   const tabs = el("div", "options tabs");
   for (const [id, name] of Object.entries(TABS)) {
     const b = textButton("btn" + (id === tab ? " on" : ""), name, () => show(id)); b.setAttribute("aria-pressed", String(id === tab)); tabs.append(b);
   }
-  if (account) main.append(Menu.standing(account, me && account.id === me.id ? "Balance" : account.name + "’s balance"));
   main.append(tabs);
   if (tab !== "everyone" && !me && !whose) { const a = el("a", "btn primary", "Log in"); a.href = Accounts.page("login/", true); main.append(el("p", "note", "Log in to see your games and loans."), a); }
   else if (!found) return;
@@ -144,7 +143,6 @@ async function load() {
   try { const answer = await (tab === "everyone" ? Accounts.everyone() : Accounts.person(whose || me.id)); if (asking === asked) { found = answer; draw(); } }
   catch (e) { if (asking === asked) say(e.message); }
 }
-Menu.show(null);   // The figures are on the page itself
 if (KEEPS_ACCOUNTS) Accounts.ready.then(load); else location.replace("../");
 </script>
 </body>

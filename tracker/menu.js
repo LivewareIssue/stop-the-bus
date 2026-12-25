@@ -34,10 +34,10 @@ function drawBar() {
 }
 
 // The balance, what is owed, and how far up or down that leaves someone
-function standing(account, title) {
+function standing(account) {
   const list = make("dl", "standing");
   const row = (name, value, cls) => list.append(make("dt", cls, name), make("dd", cls, value));
-  row(title || "Balance", Money.full(account.balance), "first");
+  row("Balance", Money.full(account.balance), "first");
   row("Owed to the bank", Money.full(account.owed));
   row("Overall", Money.change(account.overall));
   list.lastChild.className = tone(account.overall);
@@ -86,5 +86,5 @@ Accounts.listen(refresh);
 window.addEventListener("storage", refresh);
 window.addEventListener("pageshow", event => { if (event.persisted) { sheet.close(); refresh(); } });
 
-return { backTo: null, show(next) { figures = next; refresh(); }, refresh, standing, tone };
+return { backTo: null, show(next) { figures = next; refresh(); }, refresh, tone };
 })();
