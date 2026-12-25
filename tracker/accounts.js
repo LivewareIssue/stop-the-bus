@@ -15,7 +15,7 @@ const KEEPS_ACCOUNTS = true;   // The server says false here if it has nowhere t
 const Accounts = (() => {
 const CURRENT = "stb-account", COPY = "stb-me", OLD_HISTORY = "stb-history", ANONYMOUS = "anonymous";
 const MAX_NAME = 14;
-const GAMES = { stopbus: ["Stop the Bus", "play/"], trumps: ["Trumps", "trumps/"], sevens: ["Sevens", "sevens/"], blob: ["Blob", "blob/"] };   // Names and pages
+const GAMES = { stopbus: ["Stop the Bus", "play/"], trumps: ["Trumps", "trumps/"], sevens: ["Sevens", "sevens/"], blob: ["Blob", "blob/"], codenames: ["Codenames", "codenames/"] };   // Names and pages
 const SITE = new URL("../", document.currentScript.src);   // The front page, wherever this page is
 let onChange = () => {};
 
@@ -151,5 +151,6 @@ return {
   current, isAnonymous, use, playAnonymously: () => remember(ANONYMOUS), logOut, keep, refresh,
   everyone, person, create, rename: name => change("rename", { name }), setLook: look => change("look", { look: Avatar.clean(look) }), repay: amount => change("repay", { amount }),
   phoneGames, forgetGame, askAfter, currentGame, gamePage, day, dayName, page, wayBack,
+  wordSets: (op, details) => post("api/words", { op, ...details }),
 };
 })();

@@ -9,6 +9,7 @@ nowhere to keep accounts yet, so it hides them and only offers games without mon
 - [ ] Give `DynamoStore` the same functions for accounts as `SqliteStore`. It needs a second table,
       keyed by person, and the function's role needs `UpdateItem` and `Query`.
 - [ ] Save a move and what it costs in one `TransactWriteItems`.
+- [ ] Keep the sets of words that people import for Codenames, which the hosted site can't yet.
 - [ ] Run the tests in `tests/test_accounts.py` on both.
 
 ## Accounts on your own machine

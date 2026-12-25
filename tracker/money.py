@@ -65,6 +65,8 @@ def set_up(doc: Doc, settings: Doc) -> None:
     if not on:
         doc["money"] = None
         return
+    if doc["kind"] not in PRICES:
+        raise GameError("This game can’t be played for money")
     prices: dict[str, int] = choose_prices(doc["kind"], settings.get("prices", {}))
     doc["money"] = {"prices": prices, "agents": agents, "past": [], "moved": 0, "closed": False}
 

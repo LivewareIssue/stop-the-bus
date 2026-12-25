@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Codenames words</title>
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/menu.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Codenames words</h1>
+  </header>
+  <main id="main"></main>
+  <div class="actions" id="actions"></div>
+  <footer>
+    <span class="status" id="status" role="status"></span>
+  </footer>
+</div>
+<script src="../assets/avatar.js"></script>
+<script src="../assets/accounts.js"></script>
+<script src="../assets/menu.js"></script>
+<script src="../assets/room.js"></script>
+<script>
+"use strict";
+// The sets of words that Codenames can be played with, and importing more as JSON. word_sets.py
+// checks them and describes the form they are in.
+const EXAMPLE = '{\n  "name": "Christmas",\n  "words": ["Holly", "Sleigh", "Snow", …]\n}';
+const main = document.getElementById("main"), list = el("section", "block tight"), result = el("section", "block");
+const play = el("a", "btn primary", "New game"); play.href = Accounts.page("codenames/");
+
+function count(n) { return n + (n === 1 ? " word" : " words"); }
+function drawSets(sets) {
+  list.replaceChildren(...sets.map(set => {
+    const row = el("div", "word-set"), about = el("div");
+    about.append(el("b", null, set.name), el("small", null, count(set.count))); row.append(about);
+    if (set.imported) row.append(textButton("btn", "Remove", async event => {
+      if (!confirm("Remove " + set.name + " for everyone?")) return;
+      event.target.disabled = true;
+      try { drawSets((await Accounts.wordSets("remove", { name: set.name })).sets); say(set.name + " removed."); }
+      catch (e) { event.target.disabled = false; say(e.message, true); }
+    }));
+    return row;
+  }));
+}
+function say(text, wrong) { result.replaceChildren(el("p", wrong ? "err" : "note", text)); result.hidden = false; result.scrollIntoView({ block: "nearest" }); }
+
+function read(text) {
+  try { return JSON.parse(text); } catch (e) { /* perhaps the phone curled the quotes */ }
+  try { return JSON.parse(text.replace(/[“”„]/g, '"')); }
+  catch (e) { throw new Error("That isn’t JSON. Check the quotes, commas and brackets."); }
+}
+async function importWords(text) {
+  try {
+    const sets = read(text);
+    let answer = await Accounts.wordSets("import", { sets });
+    if (answer.taken) {
+      if (!confirm("Replace " + answer.taken.join(" and ") + "?")) return;
+      answer = await Accounts.wordSets("import", { sets, replace: true });
+    }
+    drawSets(answer.sets);
+    say(answer.added.map(set => set.name + " added, with " + count(set.count) + ".").join(" "));
+    for (const set of answer.added) {
+      if (set.left_out.length) result.append(el("p", "note", "Too long for a card, so left out: " + set.left_out.join(", ") + "."));
+    }
+    box.value = "";
+    play.href = Accounts.page("codenames/?words=" + encodeURIComponent(answer.added[0].name));
+  } catch (e) { say(e.message, true); }
+}
+
+const form = el("section", "block"), box = el("textarea"), file = el("input"), two = el("div", "two");
+box.setAttribute("aria-label", "Words as JSON"); box.placeholder = "Paste JSON here"; box.spellcheck = false; box.autocapitalize = "none"; box.setAttribute("autocorrect", "off");
+file.type = "file"; file.accept = ".json,application/json,text/plain"; file.hidden = true;
+file.addEventListener("change", async () => { if (file.files.length) await importWords(await file.files[0].text()); file.value = ""; });
+two.append(textButton("btn", "Choose a file", () => file.click()), textButton("btn", "Import", () => importWords(box.value)));
+form.append(el("span", "label", "Import words"), el("pre", "example", EXAMPLE), box, two, file);
+result.hidden = true;
+main.append(list, form, result);
+document.getElementById("actions").append(play);
+Accounts.wordSets("list").then(({ sets }) => drawSets(sets), e => say(e.message, true));
+</script>
+</body>
+</html>
