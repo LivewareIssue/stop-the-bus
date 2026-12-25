@@ -6,8 +6,9 @@ House rules in force:
 
 - The pack is dealt evenly and the remainder makes an extra pile, face down. If it would divide
   exactly, everyone gets one card fewer and those cards make the pile instead.
-- Whoever holds the 7 of diamonds starts by playing it. If it falls in the extra pile, the cards
-  are dealt again. Play then goes clockwise.
+- Whoever holds the 7 of diamonds starts by playing it. If it falls in the extra pile, everyone
+  draws a card in turn, from the dealer's left, until somebody finds it. They play it at once.
+  Play then goes clockwise.
 - A card can be played if it is a 7, or if it carries on a suit from either end. Aces are low.
 - A player who can play has to. A player who cannot must knock, and takes a card from the extra
   pile if there is one. That ends their turn, even if the new card would fit.
@@ -61,6 +62,7 @@ def new_game(settings: Doc) -> Doc:
         "hands": [],
         "pile": [],
         "board": {},
+        "dealer": 0,
         "turn": None,
         "moves": [],
         "drawn": [],
@@ -81,23 +83,29 @@ def start(doc: Doc, person: int) -> None:
 
 
 def deal(players: int) -> tuple[list[list[str]], list[str]]:
-    """Every player's hand, and the extra pile. The pile always has at least one card, and
-    never the card that starts the game."""
+    """Every player's hand, and the extra pile, which always has at least one card."""
     pack: list[str] = full_pack()
+    random.shuffle(pack)
     size: int = (len(pack) - 1) // players
-    while True:
-        random.shuffle(pack)
-        pile: list[str] = pack[size * players :]
-        if OPENING_CARD not in pile:
-            hands = [sort_hand(pack[size * seat : size * (seat + 1)]) for seat in range(players)]
-            return hands, pile
+    hands = [sort_hand(pack[size * seat : size * (seat + 1)]) for seat in range(players)]
+    return hands, pack[size * players :]
+
+
+def seeking(doc: Doc) -> bool:
+    """Whether the card that starts the game is still in the extra pile. Everyone can tell,
+    because nobody has played it."""
+    return OPENING_CARD in doc["pile"]
 
 
 def begin_game(doc: Doc) -> None:
     players: int = len(doc["seats"])
     doc["hands"], doc["pile"] = deal(players)
     doc["board"] = dict.fromkeys(SUIT_LETTERS)
-    doc["turn"] = next(seat for seat, hand in enumerate(doc["hands"]) if OPENING_CARD in hand)
+    doc["dealer"] = random.randrange(players)
+    if seeking(doc):
+        doc["turn"] = (doc["dealer"] + 1) % players
+    else:
+        doc["turn"] = next(seat for seat, hand in enumerate(doc["hands"]) if OPENING_CARD in hand)
     # What each player did on their latest turn, which everyone saw...
     doc["moves"] = [None] * players
     # ...and the card they took if they knocked, which only they may see
@@ -155,12 +163,16 @@ def play_card(doc: Doc, seat: int, card: str) -> None:
 
 
 def knock(doc: Doc, seat: int) -> None:
+    """Take a card from the extra pile, if there is one, and end the turn. Whoever finds the card
+    that starts the game keeps the turn, to play it."""
+    looking: bool = seeking(doc)
     taken: str | None = doc["pile"].pop() if doc["pile"] else None
     if taken:
         doc["hands"][seat] = sort_hand([*doc["hands"][seat], taken])
-    doc["moves"][seat] = {"type": "knock", "took": taken is not None}
+    doc["moves"][seat] = {"type": "draw" if looking else "knock", "took": taken is not None}
     doc["drawn"][seat] = taken
-    next_turn(doc)
+    if taken != OPENING_CARD:
+        next_turn(doc)
 
 
 # --- the agent that plays the agent seats ---
@@ -316,6 +328,8 @@ def view(doc: Doc, person: int) -> Doc:
         "legal": legal,
         "can_knock": my_turn and not legal,
         "opening": not any(doc["board"].values()),
+        "seeking": seeking(doc),
+        "dealer": doc["dealer"],
         "drawn": doc["drawn"][seat],
         "winner": doc["winner"],
     }
