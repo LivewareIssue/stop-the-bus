@@ -3,7 +3,9 @@
 A small site for playing card games on phones, served by one AWS Lambda function.
 
 - **Stop the Bus** (`play/`), **Trumps** (`trumps/`), **Sevens** (`sevens/`) and **Blob**
-  (`blob/`) are online games for any mix of people and rules-based agents. One person
+  (`blob/`) are online games for any mix of people and rules-based agents. So is **Codenames**
+  (`codenames/`), where people choose their team in the waiting room and agents fill the places
+  that are left. One person
   creates a game and gets a single link to send round; everyone who opens it takes a place in a
   waiting room, the host chooses how many agents sit in, and then deals. Each person plays on their own phone and only sees their own cards. The
   server deals and runs the game.
@@ -28,7 +30,7 @@ A game is a module with the same few functions as `online.py` (Stop the Bus) and
 `MIN_PLAYERS` and `MAX_PLAYERS`. Register it in `GAMES` in `handler.py`, give it a page that
 calls `startRoom()` from `room.js` with a function to draw the game, and add both to `PAGES`,
 `build.py` and the home page. Give it usual prices in `money.py` and `room.js`, and a name in
-`accounts.js`. Waiting rooms, links, keys, saving and the calibration record
+`accounts.js`. A game without prices, like Codenames, can't be played for money. Waiting rooms, links, keys, saving and the calibration record
 are shared (`rooms.py`, `store.py`, `room.js`).
 
 ## How it works
@@ -46,6 +48,10 @@ are shared (`rooms.py`, `store.py`, `room.js`).
   simulation engine; `trumps.py`, `sevens.py` and `blob.py` each hold the rules of their game
   and a simple agent for its agent seats. Blob plays its tricks with the code in `trumps.py`.
   Its agents also use `blob_net.json`, which comes from `training/blob_train.py`.
+  `codenames.py` reads its words from `codenames_words.txt`. Its agents know which words are
+  related from `codenames_vectors.bin`, which `training/codenames_vectors.py` makes out of
+  [GloVe](https://nlp.stanford.edu/projects/glove/) (public domain). Words added to the list have
+  to be added to that file too, by running the script again.
   An agent takes 1.5 seconds over its turn (`AGENT_TURN_SECONDS` in `rooms.py`) so people can
   follow the play. Nothing waits on the server: a game notes when its next agent is due, and
   the first page to ask after that moves it on. If nobody has the game open, it waits.

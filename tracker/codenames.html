@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Codenames</title>
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/menu.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1 id="title">Codenames</h1>
+  </header>
+  <main id="main"></main>
+  <div class="actions" id="actions"></div>
+  <footer>
+    <span class="status" id="status" role="status"></span>
+  </footer>
+</div>
+<script src="../assets/avatar.js"></script>
+<script src="../assets/accounts.js"></script>
+<script src="../assets/menu.js"></script>
+<script src="../assets/room.js"></script>
+<script>
+"use strict";
+// Codenames: how one person's view of the game is drawn. The waiting room and the conversation with
+// the server are in room.js.
+const TEAMS = { red: "Red", blue: "Blue" };
+const COLOURS = { red: "red", blue: "blue", neutral: "nobody’s", assassin: "the assassin" };
+let clue = { word: "", number: null };   // The clue being written
+
+function me() { return view.seats[view.you]; }
+function playing() { return view.phase === "clue" || view.phase === "guess"; }
+function myTurn() { return playing() && view.turn === view.you; }
+function lastClue() { return view.clues[view.clues.length - 1]; }
+function clueText({ word, number }) { return word ? word + " " + number : "ran out of time"; }
+
+/* ---------- the waiting room ---------- */
+function renderPlaces(main) {
+  const teams = el("section", "teams");
+  for (const [team, name] of Object.entries(TEAMS)) {
+    const box = el("div", "team " + team); box.append(el("b", "team-name", name));
+    const [giver, ...guessers] = view.places.filter(p => p.team === team);
+    const mine = p => p.person === view.you, person = p => {
+      const row = el("div", "member"), agent = p.person === null, n = agent ? "Agent" : view.people[p.person];
+      row.append(pictureOf(agent ? null : looks[p.person], n, agent), el("span", null, mine(p) ? n + " (you)" : n)); return row;
+    };
+    const move = (text, clues) => textButton("btn quiet", text, () => send({ op: "sit", team, clues }));
+    box.append(el("span", "label", "Clue-giver"), person(giver));
+    if (giver.person === null) box.append(move("Give clues", true));
+    box.append(el("span", "label", "Guessing"), ...guessers.map(person));
+    if (!guessers.some(mine)) box.append(move("Guess", false));
+    teams.append(box);
+  }
+  main.append(teams);
+}
+
+/* ---------- the game ---------- */
+function renderScore(main) {
+  const row = el("section", "teams");
+  for (const [team, name] of Object.entries(TEAMS)) {
+    const box = el("div", "score-bar " + team + (playing() && view.team === team ? " turn" : "")), left = el("b", "team-left", String(view.left[team]));
+    left.setAttribute("aria-label", view.left[team] + " words left");
+    box.append(el("b", null, name + (me().team === team ? " (you)" : "")), left);
+    row.append(box);
+  }
+  main.append(row);
+}
+
+function renderTeams(main) {
+  const row = el("section", "teams");
+  for (const team of Object.keys(TEAMS)) {
+    const box = el("div", "team " + team);
+    view.seats.forEach((seat, i) => {
+      if (seat.team !== team) return;
+      const member = el("div", "member"); member.append(face(i), el("span", null, nameOf(i)));
+      if (seat.clues) member.append(el("small", null, "clues"));
+      box.append(member);
+    });
+    row.append(box);
+  }
+  main.append(row);
+}
+
+function renderWords(main) {
+  const board = el("section", "words"), guessing = myTurn() && view.phase === "guess";
+  view.cards.forEach((card, index) => {
+    const can = guessing && !card.turned;
+    const cls = "word" + (card.turned ? " turned" : "") + (card.colour ? " " + card.colour : "");
+    const n = can ? button(cls, () => act({ type: "guess", card: index })) : el("div", cls);
+    n.append(el("span", null, card.word));
+    // Long words are drawn smaller, so that they fit
+    n.style.setProperty("--letters", Math.max(card.word.length, 6));
+    if (card.colour) n.append(el("span", "unseen", ", " + COLOURS[card.colour] + (card.turned ? ", turned over" : "")));
+    board.append(n);
+  });
+  main.append(board);
+}
+
+function renderClues(main) {
+  if (!view.clues.length) return;
+  const block = el("section", "block tight clue-list");
+  block.append(el("span", "label", "Clues"));
+  for (const given of view.clues.slice().reverse()) {
+    const row = el("div", "clue-row"), found = el("span", "found");
+    row.append(el("b", "clue-chip " + given.team, clueText(given)), found);
+    for (const card of given.guesses) found.append(el("span", "found-word " + view.cards[card].colour, view.cards[card].word));
+    block.append(row);
+  }
+  main.append(block);
+}
+
+// How long is left of the turn. It counts down by itself, so nothing else has to be drawn again
+function clock() {
+  const n = el("span", "clock"); n.id = "clock"; return n;
+}
+function tick() {
+  const n = document.getElementById("clock");
+  if (!n || !view || view.time_left == null) return;
+  const left = Math.max(0, Math.ceil(view.time_left - (Date.now() - viewedAt) / 1000));
+  n.textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+  n.classList.toggle("soon", left <= 10);
+}
+setInterval(tick, 250);
+
+function heading(actions, text) {
+  const row = el("div", "label-row"); row.append(el("h2", null, text));
+  if (view.time_left != null) row.append(clock());
+  actions.append(row);
+}
+
+function renderClueForm(actions) {
+  heading(actions, "Your clue");
+  const input = el("input"); input.type = "text"; input.maxLength = 20; input.value = clue.word;
+  input.setAttribute("aria-label", "Your clue, one word"); input.placeholder = "One word";
+  input.autocomplete = "off"; input.autocapitalize = "none"; input.spellcheck = false; input.setAttribute("autocorrect", "off"); input.enterKeyHint = "done";
+  const give = textButton("btn primary", "Give clue", () => act({ type: "clue", word: clue.word, number: clue.number }));
+  const check = () => { give.disabled = busy || !clue.word.trim() || clue.number === null; };
+  input.addEventListener("input", () => { clue.word = input.value; check(); });
+  input.addEventListener("keydown", e => { if (e.key === "Enter") input.blur(); });
+  const numbers = el("div", "numbers"); numbers.setAttribute("role", "group"); numbers.setAttribute("aria-label", "How many words it is about");
+  const keys = [];
+  for (let n = 0; n <= view.left[me().team]; n++) {
+    const key = textButton("key", String(n), () => { clue.number = n; mark(); check(); });
+    keys.push(key); numbers.append(key);
+  }
+  const mark = () => keys.forEach((key, n) => { key.classList.toggle("on", n === clue.number); key.setAttribute("aria-pressed", String(n === clue.number)); });
+  mark(); check();
+  const line = el("div", "clue-line"); line.append(input, give);
+  actions.append(numbers, line);
+}
+
+function renderTurn(actions) {
+  const team = TEAMS[view.team], seat = view.turn === null ? null : view.seats[view.turn];
+  if (view.phase === "game_over") {
+    const last = lastClue(), killed = last && last.guesses.some(card => view.cards[card].colour === "assassin");
+    const say = el("p", "say", view.winner === me().team ? "Your team wins!" : TEAMS[view.winner] + " team wins.");
+    if (killed) say.append(el("small", null, TEAMS[last.team] + " turned over the assassin."));
+    actions.append(say, textButton("btn primary", "Play again", () => send({ op: "again", games_played: view.games_played })));
+    return;
+  }
+  if (view.phase === "clue") {
+    if (myTurn()) renderClueForm(actions); else heading(actions, "Waiting for " + seat.name + "’s clue…");
+    return;
+  }
+  const given = lastClue(), yours = myTurn(), row = el("div", "clue-now " + view.team);
+  heading(actions, yours ? "Your turn to guess" : team + " is guessing…");
+  row.append(el("b", null, given.word), el("b", null, String(given.number)));
+  actions.append(row);
+  if (yours) actions.append(textButton("btn", "End turn", () => act({ type: "stop" }), !given.guesses.length));
+}
+
+startRoom({
+  kind: "codenames",
+  name: "Codenames",
+  settings: [
+    { id: "pack", label: "Words", value: "everyday", choices: [["Everyday", "everyday"], ["Food and drink", "food"], ["Film and TV", "screen"], ["Places", "places"], ["Nature", "nature"], ["Sport and games", "sport"]] },
+    { id: "limit", label: "Timer", value: 0, options: [["Off", 0], ["1m", 60], ["2m", 120], ["3m", 180]] },
+  ],
+  maxPlayers: 10,
+  board: true,
+  places: renderPlaces,
+  // Only a clue-giver with all the time in the world has nothing to look out for: a teammate can
+  // turn over a word at any moment
+  waiting: v => !(v.phase === "clue" && v.turn === v.you && v.time_left == null),
+  render(main, actions) {
+    if (!(view.phase === "clue" && myTurn())) clue = { word: "", number: null };
+    renderScore(main);
+    renderWords(main);
+    renderClues(main);
+    renderTeams(main);
+    renderTurn(actions);
+    tick();
+  },
+});
+</script>
+</body>
+</html>

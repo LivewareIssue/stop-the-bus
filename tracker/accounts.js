@@ -15,7 +15,7 @@ const KEEPS_ACCOUNTS = true;   // The server says false here if it has nowhere t
 const Accounts = (() => {
 const CURRENT = "stb-account", COPY = "stb-me", OLD_HISTORY = "stb-history", ANONYMOUS = "anonymous";
 const MAX_NAME = 14;
-const GAMES = { stopbus: ["Stop the Bus", "play/"], trumps: ["Trumps", "trumps/"], sevens: ["Sevens", "sevens/"], blob: ["Blob", "blob/"] };   // Names and pages
+const GAMES = { stopbus: ["Stop the Bus", "play/"], trumps: ["Trumps", "trumps/"], sevens: ["Sevens", "sevens/"], blob: ["Blob", "blob/"], codenames: ["Codenames", "codenames/"] };   // Names and pages
 const SITE = new URL("../", document.currentScript.src);   // The front page, wherever this page is
 let onChange = () => {};
 

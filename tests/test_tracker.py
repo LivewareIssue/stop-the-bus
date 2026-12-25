@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tracker"))
 
 import handler as tracker  # noqa: E402
 
-GAME_FOLDERS = ("play/", "trumps/", "sevens/", "blob/")
+GAME_FOLDERS = ("play/", "trumps/", "sevens/", "blob/", "codenames/")
 FOLDERS = (
     "",
     *GAME_FOLDERS,

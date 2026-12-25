@@ -7,8 +7,12 @@
 //   name        its title
 //   settings    choices for a new game: a number is { id, label, value, min, max }, and a pick
 //               from a few is { id, label, value, options: [[text, value], ...] }
+//               or, for a longer list, a drop-down with `choices` in place of `options`
 //   minPlayers  the fewest players the game takes, if that is more than 2
 //   maxPlayers  the most players the game takes
+//   places      (main) => draw who is playing in the waiting room, if people choose their places.
+//               Agents fill whatever is left, so nobody chooses how many there are
+//   board       true if the game has no hands of cards, and is drawn from the top down
 //   waiting     view => true while nothing can happen until someone else acts
 //   render      (main, actions) => draw the game from the global `view`
 //
@@ -29,6 +33,7 @@ const KEY = params.get("k") || (GAME ? recall(KEY_KEY) : null);
 
 let PAGE = null;            // the game description passed to startRoom
 let view = null;            // the latest view of the game from the server
+let viewedAt = 0;           // when it arrived
 let busy = false;           // a request that changes the game is on its way
 let problem = "";           // last error, shown in the footer
 let looks = [];             // everyone's avatar, by seat, or null for a person without one
@@ -88,9 +93,16 @@ function optionButtons(label, options, value, onChange) {
   }
   return group;
 }
+// Drawing the page again would open the list again on an iPhone, so choosing from it doesn't
+function dropDown(setting, value) {
+  const list = el("select"); list.setAttribute("aria-label", setting.label);
+  for (const [text, choice] of setting.choices) list.append(new Option(text, choice, false, choice === value));
+  list.addEventListener("change", () => { lobby.settings[setting.id] = list.value; });
+  return list;
+}
 function settingRow(setting, value, onChange) {
   const row = el("div", "field");
-  row.append(el("label", null, setting.label), setting.options ? optionButtons(setting.label, setting.options, value, onChange) : stepper(value, setting.min, setting.max, onChange, setting.step, setting.show));
+  row.append(el("label", null, setting.label), setting.choices ? dropDown(setting, value) : setting.options ? optionButtons(setting.label, setting.options, value, onChange) : stepper(value, setting.min, setting.max, onChange, setting.step, setting.show));
   return row;
 }
 
@@ -121,7 +133,7 @@ async function api(body) {
 }
 // Keep the latest answer about the game, and what it says about the balance of whoever is playing
 function take(data) {
-  view = data.view; looks = data.looks; money = data.money || null; ended = data.ended;
+  view = data.view; viewedAt = Date.now(); looks = data.looks; money = data.money || null; ended = data.ended;
   Accounts.keep(money && money.you);
   Menu.show(money && { pot: money.game ? money.pot : null, person: money.you });
 }
@@ -153,7 +165,7 @@ function schedulePoll() {
   clearTimeout(pollTimer);
   if (!GAME || !KEY || document.hidden || busy || !waitingOnSomeoneElse()) return;
   // An agent plays when it is asked for after its turn falls due. Otherwise ease off if nothing happens
-  const delay = agentIn !== null ? agentIn * 1000 + 50 : polls < 45 ? 2000 : polls < 120 ? 5000 : 15000;
+  const delay = Math.min(agentIn !== null ? agentIn * 1000 + 50 : Infinity, polls < 45 ? 2000 : polls < 120 ? 5000 : 15000);
   pollTimer = setTimeout(async () => { polls += 1; await refresh(); schedulePoll(); }, delay);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && GAME && KEY && PAGE) { polls = 0; refresh().then(schedulePoll); } });
@@ -181,7 +193,7 @@ const ON_OFF = [["Off", false], ["On", true]];
 function loginButton(text, back) { return textButton("btn primary", text, () => { location.href = Accounts.page("login/", back); }); }
 
 function renderMoneyChoice(block) {
-  if (!KEEPS_ACCOUNTS) return;
+  if (!KEEPS_ACCOUNTS || !PRICES[PAGE.kind]) return;
   block.append(settingRow({ label: "Money", options: ON_OFF }, lobby.money, on => { lobby.money = on; render(); }));
   if (!lobby.money) return;
   for (const [id, label] of PRICES[PAGE.kind]) {
@@ -231,10 +243,12 @@ function renderCreate(main, actions) {
   const block = el("section", "block");
   nameField(block, lobby.money);
   for (const setting of PAGE.settings || []) block.append(settingRow(setting, lobby.settings[setting.id], v => { lobby.settings[setting.id] = v; render(); }));
-  const bt = el("div", "field"); bt.append(el("label", null, "Agents"), stepper(lobby.bots, 0, PAGE.maxPlayers - 1, v => { lobby.bots = v; render(); }));
-  block.append(bt);
+  if (!PAGE.places) {
+    const bt = el("div", "field"); bt.append(el("label", null, "Agents"), stepper(lobby.bots, 0, PAGE.maxPlayers - 1, v => { lobby.bots = v; render(); }));
+    block.append(bt);
+  }
   renderMoneyChoice(block);
-  block.append(el("p", "note", "You can change the agents again in the waiting room. A game has " + (PAGE.minPlayers || 2) + " to " + PAGE.maxPlayers + " players in all."));
+  if (!PAGE.places) block.append(el("p", "note", "You can change the agents again in the waiting room. A game has " + (PAGE.minPlayers || 2) + " to " + PAGE.maxPlayers + " players in all."));
   main.append(block);
   if (lobby.money && !Accounts.current()) { actions.append(loginButton("Log in to play for money", location.pathname + "?money=1")); return; }
   actions.append(textButton("btn primary", busy ? "Setting up…" : "Create game", async () => {
@@ -251,7 +265,7 @@ function renderCreate(main, actions) {
 function renderJoin(main, actions) {
   const block = el("section", "block");
   block.append(el("span", "label", "You have been invited"));
-  block.append(el("p", "note", "Join a game of " + PAGE.name + ". You play on this phone and only you see your cards."));
+  block.append(el("p", "note", "Join a game of " + PAGE.name + ". You play on this phone" + (PAGE.board ? "." : " and only you see your cards.")));
   const forMoney = params.has("m");   // The link says so. The server checks
   nameField(block, forMoney);
   main.append(block);
@@ -278,9 +292,24 @@ function renderWaitingRoom(main, actions) {
   const copy = () => { try { navigator.clipboard.writeText(inviteLink()).then(() => { shared = "Copied."; render(); }, manual); } catch (e) { manual(); } };
   if (navigator.share) two.append(textButton("btn primary", "Share link", () => { navigator.share({ title: PAGE.name, text: "Join my game of " + PAGE.name, url: inviteLink() }).catch(() => {}); }));
   two.append(textButton("btn", "Copy link", copy));
-  invite.append(two, el("p", "note", shared || "One link for everyone. Each person who opens it takes a place, until the cards are dealt."));
+  invite.append(two, el("p", "note", shared || "One link for everyone. Each person who opens it takes a place, until the " + (PAGE.board ? "game starts." : "cards are dealt.")));
   main.append(invite);
+  if (PAGE.places) PAGE.places(main); else renderSeated(main, total);
+  if (money) {
+    const block = el("section", "block"); block.append(el("span", "label", "For money"), el("p", "note", pricesText(money.prices, view.starting_lives)));
+    if (view.bots) block.append(el("p", "note", agentsText(money.agents)));
+    main.append(block);
+  }
 
+  if (!view.host) actions.append(el("p", "wait", "Waiting for " + view.people[0] + (PAGE.board ? " to start…" : " to deal…")));
+  else if (PAGE.board) actions.append(textButton("btn primary", "Start the game", () => send({ op: "start" })), el("p", "note", "Start once everyone is here. Nobody can take a place after that."));
+  else {
+    actions.append(textButton("btn primary", total < view.min_players ? "Needs at least " + view.min_players + " players" : "Deal the cards to " + total + " players", () => send({ op: "start" }), total < view.min_players));
+    actions.append(el("p", "note", "Deal once everyone is here. Nobody can take a place after that."));
+  }
+}
+
+function renderSeated(main, total) {
   const who = el("section", "block tight");
   who.append(el("span", "label", total + (total === 1 ? " player" : " players") + " so far"));
   view.people.forEach((name, i) => {
@@ -295,18 +324,6 @@ function renderWaitingRoom(main, actions) {
   if (view.host) agents.append(stepper(view.bots, 0, view.max_players - view.people.length, v => send({ op: "bots", bots: v })));
   who.append(agents);
   main.append(who);
-  if (money) {
-    const block = el("section", "block"); block.append(el("span", "label", "For money"), el("p", "note", pricesText(money.prices, view.starting_lives)));
-    if (view.bots) block.append(el("p", "note", agentsText(money.agents)));
-    main.append(block);
-  }
-
-  if (view.host) {
-    actions.append(textButton("btn primary", total < view.min_players ? "Needs at least " + view.min_players + " players" : "Deal the cards to " + total + " players", () => send({ op: "start" }), total < view.min_players));
-    actions.append(el("p", "note", "Deal once everyone is here. Nobody can take a place after that."));
-  } else {
-    actions.append(el("p", "wait", "Waiting for " + view.people[0] + " to deal…"));
-  }
 }
 
 /* ---------- the page ---------- */
@@ -330,7 +347,7 @@ function render() {
     PAGE.render(main, actions);
     if (money && view.phase === "game_over") actions.lastElementChild.before(moneyResult());
     // Leave someone who has scrolled up to watch the others where they are until it is their turn
-    main.scrollTop = scrolledUp && PAGE.waiting(view) ? top : main.scrollHeight;
+    main.scrollTop = PAGE.board || (scrolledUp && PAGE.waiting(view)) ? top : main.scrollHeight;
   }
   schedulePoll();
 }
@@ -339,7 +356,7 @@ function startRoom(page) {
   PAGE = page;
   document.getElementById("title").textContent = page.name;
   for (const setting of page.settings || []) lobby.settings[setting.id] = setting.value;
-  for (const [id, , usual] of PRICES[page.kind]) lobby.prices[id] = usual;
+  for (const [id, , usual] of PRICES[page.kind] || []) lobby.prices[id] = usual;
   lobby.bots = Math.min(lobby.bots, page.maxPlayers - 1);
   // Put a person's own key in the address, so reloading or bookmarking brings back their place
   if (GAME && KEY && !params.get("k")) history.replaceState(null, "", memberUrl(GAME, KEY));

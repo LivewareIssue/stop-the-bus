@@ -136,6 +136,8 @@ def end_game(doc: Doc, person: int) -> None:
         raise GameError("That game has already finished")
     doc["ended"] = True
     doc["agent_due"] = None
+    if "turn_ends" in doc:
+        start_clock(doc, 0)
 
 
 def ending(doc: Doc, person: int) -> Doc:
@@ -189,9 +191,25 @@ def agent_ready(doc: Doc) -> bool:
 
 
 def agent_wait(doc: Doc) -> Doc:
-    """How many seconds until an agent plays, as part of an answer. Empty if none is about to."""
-    due: float | None = doc.get("agent_due")
-    return {} if due is None else {"agent_in": round(max(0.0, due - time.time()), 2)}
+    """How many seconds until an agent plays or a turn runs out of time, as part of an answer.
+    Empty if neither is about to happen."""
+    due: list[float] = [at for at in (doc.get("agent_due"), doc.get("turn_ends")) if at is not None]
+    return {"agent_in": round(max(0.0, min(due) - time.time()), 2)} if due else {}
+
+
+def start_clock(doc: Doc, seconds: int) -> None:
+    """Limit how long a turn may take. 0 is as long as they like. As with the agents, nothing
+    waits on the server: the first request after the time is up passes the turn on."""
+    doc["turn_ends"] = time.time() + seconds if seconds else None
+
+
+def out_of_time(doc: Doc) -> bool:
+    return doc["turn_ends"] is not None and time.time() >= doc["turn_ends"]
+
+
+def time_left(doc: Doc) -> float | None:
+    ends: float | None = doc["turn_ends"]
+    return None if ends is None else round(max(0.0, ends - time.time()), 2)
 
 
 def lobby_view(doc: Doc, person: int, min_players: int, max_players: int) -> Doc:
