@@ -60,3 +60,35 @@ improving their hands all round. The open idea is to keep, for each opponent, on
 would have played exactly as they have, and look ahead against those.
 
 `lookahead.py check` confirms the round simulator used for these agents against the real engine.
+
+## Blob
+
+The agents in the online game of Blob (`tracker/blob.py`) estimate how many blobs each bid or card
+would leave them with. `blob_train.py` has them play each other and teaches two small networks what
+those estimates get wrong. The result is `tracker/blob_net.json`, which the site reads with plain
+Python. It took one round with `--fresh`, then two more with `--wander 0.2`, about three minutes in
+all. With every seat playing its best:
+
+| Players | Blobs a game, estimates only | With the networks |
+|---|---|---|
+| 3 | 9.5 | 7.2 |
+| 4 | 7.2 | 6.0 |
+| 5 | 5.8 | 5.1 |
+| 7 | 4.3 | 4.0 |
+
+People would find that hard to beat, so each agent also misjudges by its own amount, set when the
+game is created. They average about 8 blobs a game, from about 6 (7 with 3 players) to 10, on a bell
+curve: most are between 7 and 9, and few are near the ends.
+
+`blob_ceiling.py` measures how much better a player could do. With 4 players, against three agents
+from the game:
+
+| Player | Blobs a game | Games won |
+|---|---|---|
+| An agent from the game | 7.9 ± 0.2 | about 25% |
+| The sharpest of them | 5.9 ± 0.2 | 48% |
+| `expert`: plays each choice out, knowing only what a player could | 5.8 ± 0.5 | 46% |
+| `all-seeing`: the same, shown every hand | 2.2 ± 0.3 | 95% |
+
+So the sharpest agents already play about as well as thinking each choice through, and most of
+what is left is not knowing the other hands.

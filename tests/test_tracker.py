@@ -25,7 +25,7 @@ def advise(body: object) -> tuple[int, dict[str, Any]]:
 
 
 def test_pages_are_served_only_with_the_token() -> None:
-    for folder in ("", "play/", "trumps/", "sevens/", "tracker/"):
+    for folder in ("", "play/", "trumps/", "sevens/", "blob/", "tracker/", "blob-tracker/"):
         page = request("GET", f"/test-token/{folder}")
         assert page["statusCode"] == 200, folder
         assert page["headers"]["content-type"].startswith("text/html")
@@ -41,13 +41,26 @@ def test_pages_are_served_only_with_the_token() -> None:
     assert request("GET", "/test-token/nothing/")["statusCode"] == 404
 
 
+def test_the_package_holds_everything_the_site_loads(tmp_path: Path) -> None:
+    import zipfile
+
+    import build
+
+    with zipfile.ZipFile(build.build(tmp_path / "site.zip")) as package:
+        packed = set(package.namelist())
+    here = Path(build.__file__).parent
+    only_for_developers = {"README.md", "build.py", "local.py"}
+    assert {f.name for f in here.iterdir() if f.is_file()} - only_for_developers <= packed
+
+
 def test_shared_files_are_served_with_their_types() -> None:
     css = request("GET", "/test-token/assets/site.css")
-    script = request("GET", "/test-token/assets/room.js")
+    scripts = [request("GET", f"/test-token/assets/{f}.js") for f in ("room", "tricks", "blob")]
 
     assert css["statusCode"] == 200 and css["headers"]["content-type"].startswith("text/css")
-    assert script["statusCode"] == 200
-    assert script["headers"]["content-type"].startswith("text/javascript")
+    for script in scripts:
+        assert script["statusCode"] == 200
+        assert script["headers"]["content-type"].startswith("text/javascript")
     assert request("GET", "/wrong-token/assets/room.js")["statusCode"] == 404
     assert request("GET", "/test-token/assets/handler.py")["statusCode"] == 404
 
@@ -55,7 +68,7 @@ def test_shared_files_are_served_with_their_types() -> None:
 def test_every_page_links_only_to_files_that_exist() -> None:
     import re
 
-    for folder in ("", "play/", "trumps/", "sevens/", "tracker/"):
+    for folder in ("", "play/", "trumps/", "sevens/", "blob/", "tracker/", "blob-tracker/"):
         page = request("GET", f"/test-token/{folder}")["body"]
         for link in re.findall(r'(?:href|src)="([^"#:]+)"', page):
             parts = [part for part in f"test-token/{folder}{link}".split("/") if part != "."]

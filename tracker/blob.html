@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Blob</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1 id="title">Blob</h1>
+    <span class="sub" id="sub"></span>
+  </header>
+  <main id="main"></main>
+  <div class="actions" id="actions"></div>
+  <footer>
+    <span class="status" id="status" role="status"></span>
+    <span class="links"><a id="again" href="./">New game</a><a href="../">All games</a></span>
+  </footer>
+</div>
+<script src="../assets/room.js"></script>
+<script src="../assets/tricks.js"></script>
+<script src="../assets/blob.js"></script>
+<script>
+"use strict";
+// Blob: how one person's view of the game is drawn. The waiting room and the conversation with
+// the server are in room.js, tricks in tricks.js, and the scoreboard in blob.js.
+// Nobody sees the running scores except at "scores on the doors", part way through, and at the end.
+function betweenHands() { return ["hand_over", "scores", "game_over"].includes(view.phase); }
+function bidText(s) { return s.bid === null ? "yet to bid" : "bid " + s.bid + (view.phase === "bid" ? "" : ", won " + s.tricks); }
+function scores(title) { return scoreboard(title, view.seats.map((s, seat) => nameOf(seat)), view.rounds); }
+
+function renderSeats(main) {
+  const table = el("section", "block tight"), n = view.seats.length;
+  const total = view.seats.reduce((sum, s) => sum + (s.bid ?? 0), 0);
+  table.append(el("span", "label", view.phase === "bid" ? "The table" : bidsText(total, view.hand_size)));
+  for (let step = 1; step < n; step++) {
+    const seat = (view.you + step) % n, s = view.seats[seat];
+    const row = el("div", "seat" + (view.turn === seat ? " turn" : "")), who = el("div", "who", s.name), did = el("div", "did tagline");
+    if (s.card) did.append(chip(s.card));
+    did.append(el("span", s.bid === null ? "dim" : null, bidText(s)));
+    if (view.dealer === seat) did.append(el("span", "tag calm", "dealer"));
+    row.append(who, did); table.append(row);
+  }
+  main.append(table);
+}
+
+function renderHand(main) {
+  const me = view.seats[view.you], hand = el("section", "block"), top = el("div", "label-row");
+  const about = [bidText(me)].concat(view.dealer === view.you ? ["dealer"] : []);
+  top.append(el("span", "label", "Your hand"), el("span", "sub", about.join(" · ")));
+  hand.append(top);
+  if (!view.cards) hand.append(el("p", "note", "You have played your last card."));
+  else if (view.hidden) hand.append(faceDownCards(view.cards), el("p", "note", view.hidden === "head" ? "On your head: everyone can see your card except you." : "A blind hand: you see your cards once you have bid."));
+  else hand.append(handCards(view.phase === "play" && view.turn === view.you));
+  main.append(hand);
+}
+
+function renderTurn(actions) {
+  if (view.turn !== view.you) {
+    actions.append(el("p", "wait", "Waiting for " + view.seats[view.turn].name + (view.phase === "bid" ? " to bid…" : "…")));
+    return;
+  }
+  const me = view.seats[view.you];
+  if (view.phase === "bid") {
+    const others = view.seats.filter(s => s.bid !== null), total = others.reduce((sum, s) => sum + s.bid, 0);
+    actions.append(el("h2", null, "How many tricks will you win?"));
+    actions.append(numberKeys(view.hand_size, view.blocked_bid, n => act({ type: "bid", bid: n })));
+    actions.append(el("p", "note", (others.length ? "Bids so far come to " + total + " of " + view.hand_size + "." : "You bid first.")
+      + (view.blocked_bid !== null ? " You dealt, so you cannot bid " + view.blocked_bid + " and make them add up." : "")));
+    return;
+  }
+  const need = me.bid - me.tricks;
+  actions.append(el("h2", null, (view.trick.length ? "Your turn" : "Your lead") + (need > 0 ? ": " + need + " more to win" : need === 0 ? ": win no more" : ": " + -need + " over your bid")));
+  if (view.hidden) actions.append(textButton("btn primary", "Play your card", () => act({ type: "play" })));
+  else actions.append(el("p", "note", followNote()));
+}
+
+// Move everyone on: to the next hand, or to the scores on the doors if they come first
+function renderNext(actions) {
+  const text = view.scores_next ? "Scores on the doors" : "Deal the next hand (" + cards(view.hand_sizes[view.hand_number]) + ")";
+  actions.append(textButton("btn primary", text, () => send({ op: "next", hand_number: view.hand_number, phase: view.phase })));
+  if (!view.scores_next && view.seats.filter(s => s.kind === "human").length > 1) actions.append(el("p", "note", "Anyone can deal."));
+}
+
+function renderResult(main, actions) {
+  const last = view.result, block = el("section", "block tight");
+  block.append(el("span", "label", "Hand of " + cards(last.cards) + ": the result"));
+  view.seats.forEach((s, seat) => {
+    const n = Math.abs(last.bids[seat] - last.won[seat]), row = el("div", "show");
+    row.append(el("div", "who", nameOf(seat)), el("div", null, "bid " + last.bids[seat] + ", won " + last.won[seat]), el("div", "pts" + (n ? " red-text" : ""), blobsText(n)));
+    block.append(row);
+  });
+  main.append(block);
+  if (view.phase === "hand_over") renderNext(actions);
+  else {
+    main.append(scores("Final scores"));
+    actions.append(el("p", "say", winnersText(view.winners, nameOf)));
+    actions.append(textButton("btn primary", "Play again", () => send({ op: "again", games_played: view.games_played })));
+  }
+}
+
+startRoom({
+  kind: "blob",
+  name: "Blob",
+  blurb: "Bid how many tricks you will win, then win exactly that many. You get a blob for every trick you are out by, and the fewest blobs wins.",
+  settings: BLOB_SETTINGS,
+  minPlayers: 3,
+  maxPlayers: 7,
+  subtitle: v => "Hand " + v.hand_number + " of " + v.hand_sizes.length,
+  waiting: v => betweenHands() || v.turn !== v.you,
+  render(main, actions) {
+    if (view.phase === "scores") { main.append(scores("Scores on the doors")); renderNext(actions); return; }
+    main.append(handLine(view.hand_number - 1, view.trumps, view));
+    if (betweenHands()) { renderResult(main, actions); return; }
+    renderSeats(main);
+    if (view.phase === "play") main.append(trickBlock());
+    renderHand(main);
+    renderTurn(actions);
+  },
+});
+</script>
+</body>
+</html>

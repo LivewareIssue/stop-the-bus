@@ -18,7 +18,7 @@ import rooms  # noqa: E402
 import trumps  # noqa: E402
 from store import MemoryStore  # noqa: E402
 
-KINDS: tuple[str, ...] = ("stopbus", "trumps", "sevens")
+KINDS: tuple[str, ...] = ("stopbus", "trumps", "sevens", "blob")
 WAIT: float = rooms.AGENT_TURN_SECONDS
 
 
@@ -82,6 +82,11 @@ def any_move(view: dict[str, Any], rng: random.Random) -> dict[str, Any]:
         return {"type": "stop", "stop": True}
     if view["phase"] == "trumps":
         return {"type": "trumps", "suit": "S"}
+    if view["phase"] == "bid":
+        bids = [bid for bid in range(view["hand_size"] + 1) if bid != view["blocked_bid"]]
+        return {"type": "bid", "bid": rng.choice(bids)}
+    if view.get("hidden"):
+        return {"type": "play"}
     if view.get("can_hold"):
         # The holder of a blind dog's chance cannot name the card
         play = {"type": "play", "card": None if view["blind"] else view["hand"][0]}
@@ -123,7 +128,7 @@ def test_agents_play_one_turn_at_a_time(kind: str, clock: Clock) -> None:
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_nobody_waits_on_a_clock_for_a_person(kind: str, clock: Clock) -> None:
-    game, keys, answer = table(kind, 2, 0)
+    game, keys, answer = table(kind, 3, 0)
     assert "agent_in" not in answer
     clock.now += 60
     assert look(game, keys[0], answer["view"]["version"]) == {"unchanged": True}
@@ -154,8 +159,8 @@ def test_every_agent_turn_is_waited_for(kind: str, seed: int, clock: Clock) -> N
             waits += 1
             clock.now += WAIT
             answer = ok(request | {"op": "state"})
-        elif view["phase"] in ("round_over", "hand_over"):
-            number = {key: view[key] for key in ("round_number", "hand_number") if key in view}
+        elif view["phase"] in ("round_over", "hand_over", "scores"):
+            number = {k: view[k] for k in ("round_number", "hand_number", "phase") if k in view}
             answer = ok(request | number | {"op": "next"})
         else:
             assert whose_turn(view) == view["you"]

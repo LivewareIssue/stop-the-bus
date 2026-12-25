@@ -5,7 +5,10 @@
 //   kind        the game's name on the server, e.g. "trumps"
 //   name        its title
 //   blurb       a sentence for the "new game" screen
-//   settings    number choices for a new game: [{ id, label, min, max, value }]
+//   settings    choices for a new game: a number is { id, label, value, min, max }, and a pick
+//               from a few is { id, label, value, options: [[text, value], ...] }. If the value
+//               is a list, any number of the options can be on
+//   minPlayers  the fewest players the game takes, if that is more than 2
 //   maxPlayers  the most players the game takes
 //   subtitle    view => text for the top-right corner while playing
 //   waiting     view => true while nothing can happen until someone else acts
@@ -76,6 +79,23 @@ function stepper(value, min, max, onChange) {
   return st;
 }
 
+function optionButtons(label, options, value, onChange) {
+  const group = el("div", "options"); group.setAttribute("role", "group"); group.setAttribute("aria-label", label);
+  const many = Array.isArray(value);
+  for (const [text, option] of options) {
+    const on = many ? value.includes(option) : option === value;
+    const next = () => many ? options.map(o => o[1]).filter(o => (o === option) !== value.includes(o)) : option;
+    const b = textButton("btn" + (on ? " on" : ""), text, () => onChange(next()));
+    b.setAttribute("aria-pressed", String(on)); group.append(b);
+  }
+  return group;
+}
+function settingRow(setting, value, onChange) {
+  const row = el("div", "field");
+  row.append(el("label", null, setting.label), setting.options ? optionButtons(setting.label, setting.options, value, onChange) : stepper(value, setting.min, setting.max, onChange));
+  return row;
+}
+
 /* ---------- talking to the server ---------- */
 async function api(body) {
   let wait = 400;
@@ -142,14 +162,10 @@ function renderCreate(main, actions) {
   block.append(el("span", "label", "New game"));
   block.append(el("p", "note", PAGE.blurb + " Everyone plays on their own phone. You get one link to send to the other players, and you choose how many agents sit in."));
   nameField(block);
-  for (const setting of PAGE.settings || []) {
-    const row = el("div", "field");
-    row.append(el("label", null, setting.label), stepper(lobby.settings[setting.id], setting.min, setting.max, v => { lobby.settings[setting.id] = v; render(); }));
-    block.append(row);
-  }
+  for (const setting of PAGE.settings || []) block.append(settingRow(setting, lobby.settings[setting.id], v => { lobby.settings[setting.id] = v; render(); }));
   const bt = el("div", "field"); bt.append(el("label", null, "Agents"), stepper(lobby.bots, 0, PAGE.maxPlayers - 1, v => { lobby.bots = v; render(); }));
   block.append(bt);
-  block.append(el("p", "note", "You can change the agents again in the waiting room. A game has 2 to " + PAGE.maxPlayers + " players in all."));
+  block.append(el("p", "note", "You can change the agents again in the waiting room. A game has " + (PAGE.minPlayers || 2) + " to " + PAGE.maxPlayers + " players in all."));
   main.append(block);
   actions.append(textButton("btn primary", busy ? "Setting up…" : "Create game", async () => {
     busy = true; problem = ""; render();

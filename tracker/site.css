@@ -93,6 +93,8 @@ footer { padding: 6px 16px 12px; display: flex; align-items: center; justify-con
 input[type="text"], select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-height: 42px; width: 100%; }
 .stepper { display: flex; align-items: center; gap: 8px; }
 .stepper button { width: 42px; height: 42px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); font-size: 1.2rem; font-weight: 700; }
+.options { display: flex; gap: 6px; }
+.options .btn { min-height: 42px; padding: 6px 12px; font-size: .9rem; }
 .stepper output { min-width: 1.6em; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
 .note { margin: 0; color: var(--muted); font-size: .88rem; }
 .err { margin: 0; color: var(--warn); font-size: .9rem; font-weight: 600; }
@@ -128,7 +130,7 @@ footer a { color: var(--muted); font-size: .85rem; }
 .resume b { font-weight: 600; }
 .resume small { color: var(--muted); grid-column: 1; }
 .resume .go { grid-row: 1 / 3; grid-column: 2; color: var(--accent); font-weight: 700; }
-footer .links { display: flex; gap: 14px; }
+footer .links { display: flex; gap: 14px; margin-left: auto; }
 
 /* --- Trumps --- */
 .trumps-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -168,3 +170,22 @@ footer .links { display: flex; gap: 14px; }
 .sevens-hand { gap: 4px; }
 .sevens-hand .card { --cw: clamp(33px, 9.1vw, 44px); }
 .sevens-hand .card.new { outline-offset: 0; }
+
+/* --- Blob, and its tracker --- */
+.numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(38px, 1fr)); gap: 6px; }
+.numbers .key { min-height: 48px; font-size: 1.15rem; }
+.score-wrap { overflow-x: auto; }
+.scores { width: 100%; border-collapse: collapse; font-size: .92rem; font-variant-numeric: tabular-nums; text-align: center; table-layout: fixed; }
+.scores th, .scores td { padding: 4px 2px; border-top: 1px solid var(--line); }
+.scores thead th { border-top: none; font-size: .78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scores th:first-child { width: 3.1rem; text-align: left; white-space: nowrap; }
+.scores td small { display: block; font-size: .72rem; font-weight: 400; color: var(--muted); }
+.scores .blobbed { color: var(--warn); font-weight: 700; }
+.scores .clean { color: var(--accent); font-weight: 700; }
+.scores tfoot th, .scores tfoot td { border-top: 2px solid var(--line); font-weight: 700; font-size: 1rem; }
+.scores tfoot th { font-size: .78rem; }
+.scores .ahead { color: var(--accent); }
+.scores .red { color: var(--card-red); }
+.hand-key { background: none; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; min-height: 34px; font-weight: 700; }
+.player-row { display: grid; grid-template-columns: 1fr 7.2rem; gap: 8px; }
+.player-row .btn { min-height: 42px; padding: 6px 8px; font-size: .9rem; }
