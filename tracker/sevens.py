@@ -21,7 +21,7 @@ import random
 
 import rooms
 from rooms import HOST, Doc, GameError
-from trumps import SUIT_LETTERS, full_pack, suit
+from trumps import SUIT_LETTERS, full_pack, suit, suit_order, without
 
 KIND: str = "sevens"
 MIN_PLAYERS: int = 2
@@ -49,7 +49,8 @@ def card_at(letter: str, place: int) -> str:
 
 
 def sort_hand(hand: list[str]) -> list[str]:
-    return sorted(hand, key=lambda card: (SUIT_LETTERS.index(suit(card)), value(card)))
+    suits: list[str] = suit_order(hand, value)
+    return sorted(hand, key=lambda card: (suits.index(suit(card)), value(card)))
 
 
 # --- starting ---
@@ -153,7 +154,7 @@ def play_card(doc: Doc, seat: int, card: str) -> None:
     letter, place = suit(card), value(card)
     low, high = doc["board"][letter] or (place, place)
     doc["board"][letter] = [min(low, place), max(high, place)]
-    doc["hands"][seat].remove(card)
+    doc["hands"][seat] = without(doc["hands"][seat], card)
     doc["moves"][seat] = {"type": "play", "card": card}
     doc["drawn"][seat] = None
 

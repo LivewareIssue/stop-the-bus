@@ -192,6 +192,13 @@ def test_running_out_of_cards_wins() -> None:
         sevens.act(doc, 1, {"type": "play", "card": "3D"})
 
 
+def test_hands_go_red_and_black_with_aces_low() -> None:
+    hand = ["AS", "4D", "JC", "7H", "2S", "KH"]
+    for _ in range(5):
+        random.shuffle(hand)
+        assert sevens.sort_hand(hand) == ["7H", "KH", "JC", "4D", "AS", "2S"]
+
+
 def test_a_person_only_sees_their_own_hand(fresh_store: SqliteStore) -> None:
     game, keys = table(3, 2)
     doc = fresh_store.get(game)

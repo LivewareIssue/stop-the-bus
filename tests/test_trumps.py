@@ -2,6 +2,7 @@ import json
 import os
 import random
 import sys
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -103,6 +104,69 @@ def test_first_hand_deals_seven_and_turns_up_trumps(fresh_store: SqliteStore) ->
     dealt = [card for hand in doc["hands"] for card in hand] + [p["card"] for p in doc["trick"]]
     assert len(dealt) == 28 and len(set(dealt + [doc["turn_up"]])) == 29
     assert view["seats"][view["turn"]]["kind"] == "human", "the agents play up to a person"
+
+
+def suits_of(hand: list[str]) -> str:
+    """The suits in a hand from left to right, checking that each is all in one place."""
+    order = "".join(dict.fromkeys(trumps.suit(card) for card in hand))
+    assert [trumps.suit(card) for card in hand] == [s for s in order for c in hand if c[-1] == s]
+    return order
+
+
+def colours_take_turns(suits: str) -> bool:
+    """Whether red and black alternate, as far as the suits allow."""
+    if set(suits) in ({"H", "D"}, {"S", "C"}):
+        return True
+    return all((a in "HD") != (b in "HD") for a, b in pairwise(suits))
+
+
+@pytest.mark.parametrize(
+    ("hand", "suits"),
+    [
+        (["7H", "4D", "JC", "AS"], "SHCD"),
+        (["7H", "QD", "JC", "AS", "2S"], "SDCH"),
+        (["KD", "AH", "QC", "3S"], "HCDS"),
+        # Three suits: the colour with two of them goes on the outside, even with lower cards
+        (["AH", "3S", "9C"], "CHS"),
+        (["AH", "3D", "KC", "2C"], "HCD"),
+        (["5S", "9C"], "CS"),
+        (["5D", "9C"], "CD"),
+        ([], ""),
+    ],
+)
+def test_hands_go_red_and_black_by_highest_card(hand: list[str], suits: str) -> None:
+    for _ in range(5):
+        random.shuffle(hand)
+        assert suits_of(trumps.sort_hand(hand)) == suits
+
+
+def test_suits_with_the_same_highest_card_go_either_way() -> None:
+    found = set()
+    for _ in range(200):
+        hand = ["AS", "AC", "AH", "KD", "2D"]
+        random.shuffle(hand)
+        found.add(suits_of(trumps.sort_hand(hand)))
+    assert found == {"SHCD", "CHSD", "HSDC", "HCDS"}
+
+
+def test_cards_in_a_suit_run_down_from_the_highest() -> None:
+    assert trumps.sort_hand(["2S", "10H", "AS", "JS", "KH"]) == ["AS", "JS", "2S", "KH", "10H"]
+
+
+def test_a_hand_stays_put_as_it_is_played() -> None:
+    hand = trumps.sort_hand(["AS", "3S", "KH", "QC", "2D"])
+    assert trumps.without(hand, "AS") == ["3S", "KH", "QC", "2D"], "spades are no longer highest"
+    # With no hearts left, the diamonds move between the two black suits
+    assert trumps.without(hand, "KH") == ["AS", "3S", "2D", "QC"]
+    for seed in range(300):
+        rng = random.Random(seed)
+        hand = trumps.sort_hand(rng.sample(trumps.full_pack(), 7))
+        while hand:
+            assert colours_take_turns(suits_of(hand)), hand
+            card = rng.choice(hand)
+            left = trumps.without(hand, card)
+            assert sorted([*left, card]) == sorted(hand)
+            hand = left
 
 
 def test_a_person_only_sees_their_own_hand(fresh_store: SqliteStore) -> None:
