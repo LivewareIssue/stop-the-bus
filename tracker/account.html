@@ -36,6 +36,12 @@ function costText(what, { count }) {
   return words ? count + " " + words[count === 1 ? 0 : 1] : "start";
 }
 function paidText(game) { return "Paid " + Money.brief(game.cost) + ": " + Object.entries(game.paid).map(([what, paid]) => costText(what, paid)).join(", "); }
+// Who else was in a game, and how each of them did. Empty for a game copied from an old phone
+function withText({ players, agents }) {
+  const others = players.map(p => p.name + " (" + Money.change(p.change) + ")");
+  if (agents) others.push(agents + (agents === 1 ? " agent" : " agents"));
+  return others.length > 1 ? "With " + others.slice(0, -1).join(", ") + " and " + others.at(-1) + "." : others.length ? "With " + others[0] + "." : "";
+}
 function change(pennies) { return el("b", "amount " + Menu.tone(pennies), Money.change(pennies)); }
 function time(at) { return new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); }
 
@@ -60,14 +66,15 @@ function drawGames(main, account) {
     for (const game of games) {
       const row = el("details", "past"), summary = el("summary");
       summary.append(el("span", null, Accounts.GAMES[game.kind][0]), change(game.won - game.cost));
-      row.append(summary, el("p", "note", paidText(game) + "."),
+      row.append(summary);
+      if (withText(game)) row.append(el("p", "note", withText(game)));
+      row.append(el("p", "note", paidText(game) + "."),
         el("p", "note", game.refunded ? "Nobody took the pot, so you got your money back." : game.won ? "Won " + Money.brief(game.won) + " from the " + Money.brief(game.pot) + " pot." : "The pot was " + Money.brief(game.pot) + "."),
         el("p", "note", "Finished at " + time(game.at) + "."));
       block.append(row);
     }
     main.append(block);
   }
-  if (!done.length) main.append(el("p", "note", "Games you play for money will be listed here, by day. Turn on Money when you create a game."));
 }
 
 function repayAmounts(most) { return [100, 200, 500].filter(amount => amount < most).concat(most); }
@@ -109,7 +116,7 @@ function drawEveryone(main, me) {
     figures.append(el("b", null, Money.full(person.balance)), el("small", Menu.tone(person.overall), Money.change(person.overall)));
     row.append(Avatar.draw(person.look, { crop: "head" }), who, figures); block.append(row);
   }
-  main.append(block, el("p", "note", "The top figure is their balance. Under it is how far up or down they are once loans are taken off. Tap someone to see their loans."));
+  main.append(block);
 }
 
 function say(text) { document.getElementById("status").textContent = text; }

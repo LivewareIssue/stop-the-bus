@@ -17,11 +17,3 @@ nowhere to keep accounts yet, so it hides them and only offers games without mon
       the copying of their old accounts: `copyOldAccounts` in `accounts.js` and `copy_history` in
       `accounts.py`. Until then, somebody who knows how could send made-up accounts.
 - [ ] Keep a second copy of the backups somewhere other than this machine.
-
-## Keep every game
-
-Every account can be rebuilt from the history, and the site checks once a day that they match. The
-cards and moves of a game are still deleted after two weeks.
-
-- [ ] Save every shuffle and move, so that any game can be played back for good. Nothing keeps the
-      shuffles today.

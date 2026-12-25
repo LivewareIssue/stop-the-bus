@@ -11,9 +11,12 @@ account it is about, `who`, and when it happened, `at`, in milliseconds:
   for more also has the `game`, `n` and `kind` that needed it
 - `repay`, with an `amount`: they paid some back
 - `paid`, with `game`, `n`, `kind`, `what`, `count` and `amount`: a game cost them something
-- `ended`, with `game`, `n`, `kind`, `won`, `pot` and `refunded`: a game ended
+- `ended`, with `game`, `n`, `kind`, `won`, `pot` and `refunded`: a game ended. It also says who
+  was in it: `players` has what each account gained or lost, `agents` is how many agents sat in,
+  and `agents_paid` is what they put in the pot
 
-`n` counts the games played in one room. Amounts are whole pennies.
+`n` counts the games played in one room. Amounts are whole pennies. This is all that is kept of a
+game for good: its cards and moves are not.
 
 `store.py` also keeps everyone's standing, which is where the history leaves them, so that it can
 be read quickly. It is only a copy: `problems` checks it against the history.
@@ -29,6 +32,8 @@ from rooms import MAX_NAME_LENGTH, Doc, GameError, clean_look, clean_name
 
 # The starting loan, and every loan after it
 LOAN: int = 500
+# What the end of a game says about it. Accounts copied from a phone don't have the last three
+RESULT: tuple[str, ...] = ("won", "pot", "refunded", "at", "players", "agents", "agents_paid")
 STANDING: tuple[str, ...] = ("id", "name", "look", "balance", "owed", "overall")
 
 # What an entry copied from a phone may hold, besides `t`, `who` and `at`
@@ -85,7 +90,7 @@ def apply(person: Doc, entry: Doc) -> None:
             game["cost"] += entry["amount"]
             person["balance"] -= entry["amount"]
         case "ended":
-            result: Doc = {name: entry[name] for name in ("won", "pot", "refunded", "at")}
+            result: Doc = {name: entry[name] for name in RESULT if name in entry}
             game_of(person, entry).update(result, ended=True)
             person["balance"] += entry["won"]
     person["overall"] = person["balance"] - person["owed"]
@@ -98,6 +103,7 @@ def game_of(person: Doc, entry: Doc) -> Doc:
             return game
     game = {"id": entry["game"], "n": entry["n"], "kind": entry["kind"], "at": entry["at"]}
     game |= {"paid": {}, "cost": 0, "won": 0, "pot": 0, "ended": False, "refunded": False}
+    game |= {"players": {}, "agents": 0, "agents_paid": 0}
     person["games"].append(game)
     return game
 
@@ -146,7 +152,48 @@ def problems(store: Any) -> list[str]:
             if shown[who][name] != right[name]:
                 shows = f"{name} is {shown[who][name]!r}"
                 found.append(f"{right['name']}: {shows}, but the history says {right[name]!r}")
+    return found + games_that_do_not_add_up(people)
+
+
+def games_that_do_not_add_up(people: dict[str, Doc]) -> list[str]:
+    """Compare what each player's history says about a game with the others', and with the pot."""
+    played: dict[tuple[str, int], dict[str, Doc]] = {}
+    for who, person in people.items():
+        for game in person["games"]:
+            if game["players"]:
+                played.setdefault((game["id"], game["n"]), {})[who] = game
+
+    found: list[str] = []
+    for (game_id, number), games in played.items():
+        first: Doc = next(iter(games.values()))
+        shared: tuple[str, ...] = ("kind", "pot", "refunded", "players", "agents", "agents_paid")
+        changes = {who: game["won"] - game["cost"] for who, game in games.items()}
+        put_in: int = sum(game["cost"] for game in games.values()) + first["agents_paid"]
+        if (
+            any(game[name] != first[name] for game in games.values() for name in shared)
+            or changes != first["players"]
+            or put_in != first["pot"]
+            or sum(game["won"] for game in games.values()) > first["pot"]
+            or (first["refunded"] and any(changes.values()))
+        ):
+            found.append(f"Game {number} of {first['kind']} in {game_id} does not add up")
     return found
+
+
+def with_names(games: list[Doc], who: str, store: Any) -> list[Doc]:
+    """Somebody's games, with the names of the other people in each and what they gained or lost."""
+    names: dict[str, str] = {person["id"]: person["name"] for person in store.everyone()}
+    return [
+        game
+        | {
+            "players": [
+                {"name": names[other], "change": change}
+                for other, change in game["players"].items()
+                if other != who and other in names
+            ]
+        }
+        for game in games
+    ]
 
 
 # --- what people can do ---
@@ -223,7 +270,9 @@ def api(store: Any, payload: object) -> Doc:
             who: str = person_in(store, payload.get("who"))["id"]
             person: Doc = before_blob(store, me).get(who) or rebuild(store.history(who))[who]
             shown: Doc = standing(person) | {"loans": person["loans"]}
-            return {"person": shown | ({"games": person["games"]} if who == me else {})}
+            if who == me:
+                shown["games"] = with_names(person["games"], who, store)
+            return {"person": shown}
         case "create":
             return {"person": person_in(store, create(store, payload))}
         case "copy":

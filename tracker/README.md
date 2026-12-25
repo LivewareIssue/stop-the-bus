@@ -82,9 +82,10 @@ Games and accounts are kept in `card-games-data/games.db` in your home folder, o
 `GAME_FILE` names, so they are still there after a restart. While it runs, `upkeep.py`:
 
 - gives back the money in any game nobody has touched for a day;
-- deletes games two weeks after they were created, but never anything in people's accounts;
-- works out every account again from the history once a day, and says so on the page of
-  everyone's balances if any of them is wrong;
+- deletes games two weeks after they were created. What is kept for good is in people's accounts:
+  which game it was, who played, what each of them paid for and won, and the pot;
+- works out every account again from the history once a day, checks that the players of each game
+  agree about it, and says so on the page of everyone's balances if anything is wrong;
 - copies the database into `backups` beside it once a day, and keeps the last 30 copies. To go
   back to one, stop the site and put the copy in place of `games.db`.
 

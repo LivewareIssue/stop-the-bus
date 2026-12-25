@@ -146,6 +146,7 @@ def file_result(doc: Doc, number: int, won: dict[int, int] | None) -> None:
         paid: list[Cost] = costs(doc, info["seat"])
         got: int = total(paid) if won is None else won.get(info["seat"], 0)
         people.append({"paid": paid, "won": got})
+    agents: list[int] = [n for n, seat in enumerate(doc["seats"]) if seat["kind"] == "bot"]
     doc["money"]["past"].append(
         {
             "game": number,
@@ -154,6 +155,8 @@ def file_result(doc: Doc, number: int, won: dict[int, int] | None) -> None:
             "winners": [] if won is None else list(won),
             "refunded": won is None,
             "people": people,
+            "agents": len(agents),
+            "agents_paid": sum(total(costs(doc, n)) for n in agents if plays_for_money(doc, n)),
         }
     )
 
@@ -231,7 +234,12 @@ def entries(before: Doc, after: Doc) -> list[Doc]:
                 new: Doc = {"count": count - count_before, "amount": amount - amount_before}
                 added.append({"t": "paid", "what": what} | about | new)
         if result:
-            ending: Doc = {name: result[name] for name in ("won", "pot", "refunded")}
+            kept: tuple[str, ...] = ("won", "pot", "refunded", "agents", "agents_paid")
+            everyone = zip(after["people"], result["people"], strict=True)
+            players: dict[str, int] = {
+                info["account"]: person["won"] - total(person["paid"]) for info, person in everyone
+            }
+            ending: Doc = {name: result[name] for name in kept} | {"players": players}
             added.append({"t": "ended"} | about | ending)
     return added
 

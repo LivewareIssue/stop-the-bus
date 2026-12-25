@@ -229,6 +229,42 @@ def test_every_game_adds_up_and_can_be_rebuilt(store: SqliteStore) -> None:
         assert person["overall"] == sum(g["won"] - g["cost"] for g in games)
 
 
+def test_a_finished_game_says_who_played_and_how_they_did(store: SqliteStore) -> None:
+    ann, ben, cat = new("Ann"), new("Ben"), new("Cat")
+    game, keys = sevens(ann, ben, cat, bots=2, agents_pay=True, prices={"start": 100})
+    play_sevens(game, keys, random.Random(2))
+    ok({"op": "rename", "me": ben, "name": "Benny"})
+
+    def games(who: str) -> list[dict[str, Any]]:
+        return ok({"op": "person", "me": who, "who": who})["person"]["games"]
+
+    [hers], [his] = games(ann), games(ben)
+    assert [player["name"] for player in hers["players"]] == ["Benny", "Cat"]
+    assert [player["name"] for player in his["players"]] == ["Ann", "Cat"]
+    assert hers["players"][0]["change"] == his["won"] - his["cost"]
+    assert hers["agents"] == 2 and hers["agents_paid"] >= 200 and hers["pot"] == his["pot"]
+    assert accounts.problems(store) == []
+
+
+@pytest.mark.parametrize(
+    "change", [{"won": 5000}, {"pot": 5000}, {"refunded": True}, {"agents_paid": 5}, {"agents": 1}]
+)
+def test_the_daily_check_compares_players_records_of_a_game(
+    change: dict[str, Any], store: SqliteStore
+) -> None:
+    ann, ben = new("Ann"), new("Ben")
+    game, keys = sevens(ann, ben)
+    play_sevens(game, keys, random.Random(6))
+    assert accounts.problems(store) == []
+
+    number, saved = store.db.execute(
+        "SELECT number, entry FROM history WHERE entry ->> 't' = 'ended' AND who = ?", (ann,)
+    ).fetchone()
+    wrong = json.dumps(json.loads(saved) | change)
+    store.db.execute("UPDATE history SET entry = ? WHERE number = ?", (wrong, number))
+    assert any("does not add up" in problem for problem in accounts.problems(store))
+
+
 def test_nobody_can_count_blobs_from_the_balances(store: SqliteStore) -> None:
     ann, ben, cat, dan = (new(name) for name in ("Ann", "Ben", "Cat", "Dan"))
     ok({"op": "repay", "me": ben, "amount": 495})
