@@ -91,7 +91,6 @@ def test_the_deal(players: int, each: int, extra: int) -> None:
         hands, pile = sevens.deal(players)
         assert [len(hand) for hand in hands] == [each] * players and len(pile) == extra
         assert len({card for hand in [*hands, pile] for card in hand}) == 52
-        assert "7D" not in pile, "somebody always holds the card that starts the game"
 
 
 def test_the_seven_of_diamonds_starts() -> None:
@@ -103,6 +102,47 @@ def test_the_seven_of_diamonds_starts() -> None:
     assert doc["board"] == EMPTY | {"D": [7, 7]}
     assert doc["turn"] == 1, "play goes clockwise"
     assert sorted(sevens.open_places(doc["board"])) == ["6D", "7C", "7H", "7S", "8D"]
+
+
+def test_everyone_draws_until_the_seven_of_diamonds_is_found() -> None:
+    # The next card to be drawn is the last in the pile
+    doc = position([["7S"], ["KS"], ["KH"]], {}, ["AC", "7D", "2C"])
+    doc.update(dealer=1, turn=2)
+    sevens.act(doc, 2, {"type": "knock"})
+    assert doc["hands"][2] == ["KH", "2C"] and doc["turn"] == 0
+    assert sevens.view(doc, 1)["seeking"], "everyone knows it has not turned up"
+    with pytest.raises(GameError, match="does not fit"):
+        sevens.act(doc, 0, {"type": "play", "card": "7S"})
+
+    sevens.act(doc, 0, {"type": "knock"})
+    assert doc["turn"] == 0 and sevens.legal_cards(doc, 0) == ["7D"], "they play it at once"
+    assert not sevens.view(doc, 1)["seeking"]
+    with pytest.raises(GameError, match="can play"):
+        sevens.act(doc, 0, {"type": "knock"})
+
+    sevens.act(doc, 0, {"type": "play", "card": "7D"})
+    assert doc["board"]["D"] == [7, 7] and doc["turn"] == 1 and doc["pile"] == ["AC"]
+
+
+def test_the_search_starts_left_of_the_dealer() -> None:
+    random.seed(1)
+    found: list[int] = []
+    for _ in range(1000):
+        doc = sevens.new_game({"name": "P0", "bots": 0})
+        doc["seats"] = [{"name": f"P{seat}", "kind": "human"} for seat in range(4)]
+        sevens.begin_game(doc)
+        if not sevens.seeking(doc):
+            assert "7D" in doc["hands"][doc["turn"]]
+            continue
+        left = (doc["dealer"] + 1) % 4
+        assert doc["turn"] == left
+        while sevens.seeking(doc):
+            assert sevens.legal_cards(doc, doc["turn"]) == []
+            sevens.knock(doc, doc["turn"])
+        assert "7D" in doc["hands"][doc["turn"]]
+        found.append((doc["turn"] - left) % 4)
+    assert 50 < len(found) < 110, "4 of the 52 cards are in the pile, so about 77 times"
+    assert set(found) == {0, 1, 2, 3}
 
 
 def test_only_the_ends_of_each_suit_are_open() -> None:
@@ -201,7 +241,7 @@ def test_full_games_play_to_the_end(
         mine = state(game, key)
         assert mine["can_knock"] == (not mine["legal"])
         if mine["opening"]:
-            assert mine["legal"] == ["7D"]
+            assert mine["legal"] == ([] if mine["seeking"] else ["7D"])
         action = (
             {"type": "knock"}
             if mine["can_knock"]

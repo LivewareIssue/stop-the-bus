@@ -35,8 +35,9 @@ function play(code) { return () => act({ type: "play", card: code }); }
 
 function lastMove(seat) {
   const last = view.seats[seat].last, did = el("span", "did");
-  if (!last) did.append("yet to play");
+  if (!last) did.append(view.seeking && seat === view.dealer ? "dealer" : "yet to play");
   else if (last.type === "play") did.append("played ", chip(last.card));
+  else if (last.type === "draw") did.append("drew a card");
   else did.append(last.took ? "knocked, +1" : "knocked");
   return did;
 }
@@ -92,15 +93,23 @@ function renderTurn(actions) {
     actions.append(el("p", "say", view.winner === view.you ? "You win the game!" : view.seats[view.winner].name + " wins the game."));
     return;
   }
-  if (!myTurn()) { heading("Waiting for " + view.seats[view.turn].name + "…"); return; }
+  const search = "The 7 of diamonds is in the pile. Whoever draws it starts.";
+  if (!myTurn()) {
+    heading("Waiting for " + view.seats[view.turn].name + "…");
+    if (view.seeking) actions.append(el("p", "note", search));
+    return;
+  }
   heading("Your turn");
-  if (view.can_knock) {
+  const drew = view.drawn && view.seats[view.you].last.type === "draw";
+  if (view.seeking) {
+    actions.append(el("p", "note", search), textButton("btn primary", "Draw a card", () => act({ type: "knock" })));
+  } else if (view.can_knock) {
     actions.append(el("p", "note", "None of your cards fit, so you have to knock."));
     actions.append(textButton("btn primary", view.pile ? "Knock and take a card" : "Knock", () => act({ type: "knock" })));
-  } else if (view.opening) actions.append(el("p", "note", "You hold the 7 of diamonds, so you start. Tap it to play it."));
+  } else if (view.opening) actions.append(el("p", "note", "You " + (drew ? "drew" : "hold") + " the 7 of diamonds, so you start. Tap it to play it."));
   else {
     const note = el("p", "note");
-    if (view.drawn) note.append("You knocked and took ", chip(view.drawn), ". ");
+    if (view.drawn) note.append(drew ? "You drew " : "You knocked and took ", chip(view.drawn), ". ");
     note.append("Tap a bright card" + (view.drawn ? "." : ", or its place on the board."));
     actions.append(note);
   }
