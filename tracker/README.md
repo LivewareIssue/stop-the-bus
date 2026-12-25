@@ -16,7 +16,7 @@ A small site for playing card games on phones, served by one AWS Lambda function
 ## Adding a game
 
 A game is a module with the same few functions as `online.py` (Stop the Bus) and `trumps.py`:
-`new_game`, `start`, `act`, `advance`, `play_again`, `view` and `upgrade`, plus `KIND`,
+`new_game`, `start`, `act`, `run`, `advance`, `play_again`, `view` and `upgrade`, plus `KIND`,
 `MIN_PLAYERS` and `MAX_PLAYERS`. Register it in `GAMES` in `handler.py`, give it a page that
 calls `startRoom()` from `room.js` with a function to draw the game, and add both to `PAGES`,
 `build.py` and the home page. Waiting rooms, links, keys, saving and the calibration record
@@ -33,9 +33,12 @@ are shared (`rooms.py`, `store.py`, `room.js`).
 - Every URL starts with a secret path segment, set in the `TRACKER_TOKEN` environment
   variable. Requests without it get a 404.
 - `POST api/game` serves the online games. A game is one small JSON document; each request
-  loads it, applies one move, lets the agents play until a person is needed again, and saves
-  it. `online.py` does this for Stop the Bus on the simulation engine; `trumps.py` and
-  `sevens.py` each hold the rules of their game and a simple agent for its agent seats.
+  loads it, applies one move, and saves it. `online.py` does this for Stop the Bus on the
+  simulation engine; `trumps.py` and `sevens.py` each hold the rules of their game and a simple
+  agent for its agent seats.
+  An agent takes 1.5 seconds over its turn (`AGENT_TURN_SECONDS` in `rooms.py`) so people can
+  follow the play. Nothing waits on the server: a game notes when its next agent is due, and
+  the first page to ask after that moves it on. If nobody has the game open, it waits.
   Once someone has joined, their link carries their own key, and a person is only ever sent
   their own hand.
 - `store.py` keeps those documents: in memory when run locally, in a DynamoDB table when

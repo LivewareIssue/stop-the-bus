@@ -194,12 +194,12 @@ def agent_play(hand: list[str], legal: list[str]) -> str:
 
 
 def run(doc: Doc) -> None:
-    """Let the agents act until a person is needed or somebody wins."""
+    """Let the agents that are due act, until a person is needed or somebody wins."""
     for _ in range(MAX_STEPS_PER_REQUEST):
         if doc["phase"] != "play":
             return
         seat: int = doc["turn"]
-        if doc["seats"][seat]["kind"] != "bot":
+        if doc["seats"][seat]["kind"] != "bot" or not rooms.agent_ready(doc):
             return
         legal: list[str] = legal_cards(doc, seat)
         if legal:

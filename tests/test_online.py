@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tracker"))
 
 import handler as tracker  # noqa: E402
 import online  # noqa: E402
+import rooms  # noqa: E402
 from store import DynamoStore, MemoryStore  # noqa: E402
 
 
@@ -62,6 +63,7 @@ def seat_keys(game: str, keys: list[str]) -> dict[int, str]:
 def fresh_store(monkeypatch: pytest.MonkeyPatch) -> MemoryStore:
     store = MemoryStore()
     monkeypatch.setattr(tracker, "STORE", store)
+    monkeypatch.setattr(rooms, "AGENT_TURN_SECONDS", 0)  # See test_agent_turns.py for the wait
     return store
 
 

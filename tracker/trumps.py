@@ -369,7 +369,8 @@ def agent_play(doc: Doc, seat: int) -> str | None:
 
 
 def run(doc: Doc) -> None:
-    """Let the agents act until a person is needed. If no person is left in, play to the end."""
+    """Let the agents that are due act, until a person is needed. If no person is left in, there
+    is nobody to wait for, so play to the end."""
     for _ in range(MAX_STEPS_PER_REQUEST):
         people_left: bool = any(
             info["kind"] == "human" and doc["status"][seat] != OUT
@@ -383,6 +384,8 @@ def run(doc: Doc) -> None:
 
         seat: int = doc["turn"]
         if doc["seats"][seat]["kind"] != "bot":
+            return
+        if people_left and not rooms.agent_ready(doc):
             return
 
         if doc["phase"] == "trumps":

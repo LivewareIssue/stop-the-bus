@@ -32,6 +32,7 @@ let busy = false;           // a request that changes the game is on its way
 let problem = "";           // last error, shown in the footer
 let lobby = { name: recall(NAME_KEY) || "", bots: 2, settings: {} };
 let polls = 0, pollTimer = null, shared = "";
+let agentIn = null;         // seconds until an agent plays, or null if none is about to
 
 // Keep a short list of this phone's games, so the home page can offer to carry on with them
 function rememberGame(id, key, kind) {
@@ -98,7 +99,7 @@ async function send(body) {
   busy = true; problem = ""; render();
   try {
     const data = await api(Object.assign({ game: GAME, key: KEY }, body));
-    if (data.view) view = data.view;
+    if (data.view) { view = data.view; agentIn = data.agent_in ?? null; }
   } catch (e) { problem = e.message; }
   busy = false; polls = 0; render();
 }
@@ -107,9 +108,10 @@ function act(action) { return send({ op: "act", action, version: view.version })
 async function refresh() {
   try {
     const data = await api({ op: "state", game: GAME, key: KEY, version: view ? view.version : null });
+    agentIn = data.agent_in ?? null;
     if (data.view) { view = data.view; polls = 0; problem = ""; render(); }
     else if (problem) { problem = ""; render(); }
-  } catch (e) { problem = e.message; render(); }
+  } catch (e) { problem = e.message; agentIn = null; render(); }
 }
 // Ask again only while something can change without us: another person's move or arrival.
 function waitingOnSomeoneElse() {
@@ -119,7 +121,8 @@ function waitingOnSomeoneElse() {
 function schedulePoll() {
   clearTimeout(pollTimer);
   if (!GAME || !KEY || document.hidden || busy || !waitingOnSomeoneElse()) return;
-  const delay = polls < 45 ? 2000 : polls < 120 ? 5000 : 15000;   // ease off if nothing happens
+  // An agent plays when it is asked for after its turn falls due. Otherwise ease off if nothing happens
+  const delay = agentIn !== null ? agentIn * 1000 + 50 : polls < 45 ? 2000 : polls < 120 ? 5000 : 15000;
   pollTimer = setTimeout(async () => { polls += 1; await refresh(); schedulePoll(); }, delay);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && GAME && KEY && PAGE) { polls = 0; refresh().then(schedulePoll); } });
@@ -219,6 +222,7 @@ function renderWaitingRoom(main, actions) {
 /* ---------- the page ---------- */
 function render() {
   const main = document.getElementById("main"), actions = document.getElementById("actions");
+  const top = main.scrollTop, scrolledUp = top + main.clientHeight < main.scrollHeight - 8;
   main.textContent = ""; actions.textContent = "";
   const status = document.getElementById("status");
   status.textContent = problem; status.className = "status" + (problem ? " warn" : "");
@@ -234,7 +238,8 @@ function render() {
   else {
     document.getElementById("sub").textContent = PAGE.subtitle(view);
     PAGE.render(main, actions);
-    main.scrollTop = main.scrollHeight;
+    // Leave someone who has scrolled up to watch the others where they are until it is their turn
+    main.scrollTop = scrolledUp && PAGE.waiting(view) ? top : main.scrollHeight;
   }
   schedulePoll();
 }

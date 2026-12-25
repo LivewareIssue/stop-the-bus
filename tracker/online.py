@@ -2,8 +2,8 @@
 
 The game runs on the same engine as the simulations (`Game`, `Round`, `SimpleAgent`). Everything
 about a game lives in one JSON document, so the server needs no memory between requests: each
-request loads the document, rebuilds the engine objects, applies one action, lets the agents
-play until a person is needed again, and saves it back.
+request loads the document, rebuilds the engine objects, applies one action or lets an agent
+that is due take its turn, and saves it back.
 
 A game starts as a waiting room. Whoever created it is the host; other people join through one
 shared link, the host chooses how many agents sit in, and then deals. From then on each person
@@ -270,13 +270,13 @@ def finish_round(doc: Doc, game: Game, round: Round) -> None:
 
 
 def play_bots(doc: Doc, game: Game, round: Round) -> None:
-    """Let the agents take their turns until a person has to act or the round ends."""
+    """Let the agents that are due take their turns, until a person has to act or the round ends."""
     for _ in range(MAX_BOT_TURNS_PER_REQUEST):
         if doc["phase"] not in ("draw", "discard"):
             return
 
         seat: int = round.current_player
-        if doc["seats"][seat]["kind"] != "bot":
+        if doc["seats"][seat]["kind"] != "bot" or not rooms.agent_ready(doc):
             return
 
         agent: SimpleAgent = SimpleAgent()
@@ -294,6 +294,17 @@ def play_bots(doc: Doc, game: Game, round: Round) -> None:
         end_turn(doc, game, round)
 
     raise GameError("The agents did not finish their turns")
+
+
+def run(doc: Doc) -> None:
+    """Let an agent take its turn if it is due."""
+    if doc["round"] is None:
+        return
+    game, round = load_engine(doc)
+    if round is None:
+        return
+    play_bots(doc, game, round)
+    save_engine(doc, game, round if doc["phase"] in ("draw", "discard", "stop") else None)
 
 
 def record_decision(doc: Doc, game: Game, round: Round, seat: int, choice: Any, agent: Any) -> None:
