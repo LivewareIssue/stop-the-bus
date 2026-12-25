@@ -231,14 +231,11 @@ def game_api(payload: object) -> dict[str, Any]:
         else:
             person = rooms.person_of(doc, payload.get("key"))
 
-        if op == "state":
-            if payload.get("version") == doc["version"]:
-                return {"unchanged": True}
-            return {"view": game.view(doc, person)}
-
         match op:
             case "join":
                 pass
+            case "state":
+                game.run(doc)  # An agent may be due to play
             case "bots":
                 rooms.set_bots(doc, person, payload.get("bots"), game.MAX_PLAYERS)
             case "start":
@@ -246,7 +243,8 @@ def game_api(payload: object) -> dict[str, Any]:
             case "act":
                 if payload.get("version") != doc["version"]:
                     # The table moved on since this person last looked: show them, don't guess
-                    return {"view": game.view(doc, person), "conflict": True}
+                    shown: dict[str, Any] = {"view": game.view(doc, person), "conflict": True}
+                    return shown | rooms.agent_wait(doc)
                 game.act(doc, person, payload.get("action"))
             case "next":
                 game.advance(doc, payload)
@@ -262,14 +260,16 @@ def game_api(payload: object) -> dict[str, Any]:
         doc["decisions"] = first_sequence + len(decisions)
 
         if json.dumps(doc, sort_keys=True) == before:
-            return result | {"view": game.view(doc, person)}
+            if op == "state" and payload.get("version") == doc["version"]:
+                return {"unchanged": True} | rooms.agent_wait(doc)
+            return result | {"view": game.view(doc, person)} | rooms.agent_wait(doc)
 
         expected: int = doc["version"]
         doc["version"] = expected + 1
         if STORE.update(doc, expected):
             for offset, decision in enumerate(decisions):
                 STORE.log(doc["id"], first_sequence + offset, decision, doc["expires"])
-            return result | {"view": game.view(doc, person)}
+            return result | {"view": game.view(doc, person)} | rooms.agent_wait(doc)
 
     raise ValueError("The game is busy. Try again.")
 

@@ -16,6 +16,8 @@ type Doc = dict[str, Any]
 HOST: int = 0
 MAX_NAME_LENGTH: int = 14
 GAME_LIFETIME_SECONDS: int = 14 * 24 * 60 * 60
+# How long an agent takes over each turn, so that people can follow what it does
+AGENT_TURN_SECONDS: float = 1.5
 
 
 class GameError(ValueError):
@@ -51,6 +53,8 @@ def new_room(kind: str, host_name: object, bots: object, max_players: int) -> Do
         "bots": check_bots(bots, 1, max_players),
         "seats": [],
         "games_played": 0,
+        # When the agent whose turn it is will play, or None if it is not an agent's turn
+        "agent_due": None,
         # Decisions made during the current request. The caller files them away separately,
         # so the game document stays small however long people play.
         "record": [],
@@ -124,6 +128,27 @@ def seat_everyone(doc: Doc, person: int, min_players: int) -> None:
         else:
             doc["people"][index]["seat"] = len(doc["seats"])
             doc["seats"].append({"name": doc["people"][index]["name"], "kind": "human"})
+
+
+def agent_ready(doc: Doc) -> bool:
+    """Whether the agent whose turn it is should play now. The first time this is asked about a
+    turn it starts the clock, and saying yes clears it for the next agent.
+
+    Nothing waits on the server: the turn is taken by the first request after it falls due, and
+    `agent_wait` tells each person's page when to ask."""
+    now: float = time.time()
+    if doc.get("agent_due") is None:
+        doc["agent_due"] = now + AGENT_TURN_SECONDS
+    if now < doc["agent_due"]:
+        return False
+    doc["agent_due"] = None
+    return True
+
+
+def agent_wait(doc: Doc) -> Doc:
+    """How many seconds until an agent plays, as part of an answer. Empty if none is about to."""
+    due: float | None = doc.get("agent_due")
+    return {} if due is None else {"agent_in": round(max(0.0, due - time.time()), 2)}
 
 
 def lobby_view(doc: Doc, person: int, min_players: int, max_players: int) -> Doc:

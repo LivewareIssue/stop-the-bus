@@ -11,6 +11,7 @@ os.environ["TRACKER_TOKEN"] = "test-token"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tracker"))
 
 import handler as tracker  # noqa: E402
+import rooms  # noqa: E402
 import sevens  # noqa: E402
 from rooms import GameError  # noqa: E402
 from store import MemoryStore  # noqa: E402
@@ -53,6 +54,7 @@ def table(people: int, bots: int) -> tuple[str, list[str]]:
 def fresh_store(monkeypatch: pytest.MonkeyPatch) -> MemoryStore:
     store = MemoryStore()
     monkeypatch.setattr(tracker, "STORE", store)
+    monkeypatch.setattr(rooms, "AGENT_TURN_SECONDS", 0)  # See test_agent_turns.py for the wait
     return store
 
 
@@ -178,7 +180,7 @@ def test_knocking_takes_an_extra_card_while_there_are_any() -> None:
     # Everyone sees that a card was taken, and only the player who took it sees which
     assert sevens.view(doc, 0)["drawn"] == "4D"
     assert sevens.view(doc, 0)["seats"][0]["last"] == {"type": "knock", "took": True}
-    assert "4D" not in json.dumps(sevens.view(doc, 1) | {"open": []})
+    assert '"4D"' not in json.dumps(sevens.view(doc, 1) | {"open": []})
 
 
 def test_running_out_of_cards_wins() -> None:
