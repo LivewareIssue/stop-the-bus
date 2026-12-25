@@ -187,8 +187,7 @@ function renderMoneyChoice(block) {
   for (const [id, label] of PRICES[PAGE.kind]) {
     block.append(settingRow({ label, min: PRICE_STEP, max: HIGHEST_PRICE, step: PRICE_STEP, show: Money.brief }, lobby.prices[id], price => { lobby.prices[id] = price; render(); }));
   }
-  const about = { trumps: "A hand is free on a dog’s chance. ", stopbus: "That’s " + Money.brief(lobby.prices.life * lobby.settings.lives) + " each to join. " }[PAGE.kind] || "";
-  block.append(el("p", "note", about + "The winner takes the lot. Everyone needs an account to join."));
+  if (PAGE.kind === "stopbus") block.append(el("p", "note", "That’s " + Money.brief(lobby.prices.life * lobby.settings.lives) + " each to join."));
   if (!lobby.bots) return;
   block.append(settingRow({ label: "Agents play for money", options: ON_OFF }, lobby.agentsPay, on => { lobby.agentsPay = on; render(); }), el("p", "note", agentsText(lobby.agentsPay)));
 }
