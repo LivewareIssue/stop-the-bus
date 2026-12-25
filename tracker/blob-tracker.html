@@ -32,30 +32,41 @@
 // Each hand is entered in bidding order, dealer last: everyone's bid, then everyone's tricks. The
 // dealer's tricks are whatever is left, so a hand is one number short of two per player.
 const SAVED = "blob-tracker", FEWEST = 3, MOST = 7;
-let game = load();          // { names, dealer, entries, started }
+let game = load();          // { names, dealer, entries, started, settings, trumps }
 let editing = null;         // a finished hand being changed: { index, bids, won }
+let showScores = false;     // the scoreboard is open in place of the current hand
 
 function load() {
+  const fresh = { names: ["", "", ""], dealer: 0, entries: [], started: false, settings: Object.fromEntries(BLOB_SETTINGS.map(s => [s.id, s.value])) };
+  fresh.trumps = trumpsFor(fresh.settings);
   try {
     const saved = JSON.parse(recall(SAVED));
-    if (saved && saved.names.length >= FEWEST && Array.isArray(saved.entries)) return saved;
+    if (saved && saved.names.length >= FEWEST && Array.isArray(saved.entries)) return Object.assign(fresh, saved);
   } catch (e) { /* start afresh */ }
-  return { names: ["", "", ""], dealer: 0, entries: [], started: false };
+  return fresh;
+}
+// What is trumps in every hand. Random ones are picked as the game starts, and saved with it
+function trumpsFor(settings) {
+  const choices = TRUMP_ORDER.filter(letter => letter || settings.no_trumps);
+  return HAND_SIZES.map((_, i) => choices[settings.random_trumps ? Math.floor(Math.random() * choices.length) : i % choices.length]);
+}
+function rules() {
+  return { hand_sizes: game.settings.back_up ? HAND_SIZES : HAND_SIZES.slice(0, HAND_SIZES.indexOf(1) + 1), blind: game.settings.blind };
 }
 function changed() { remember(SAVED, JSON.stringify(game)); draw(); }
 function perHand() { return 2 * game.names.length - 1; }
 
 // Work out every hand so far from the list of numbers. The last one may be part way through
 function hands() {
-  const n = game.names.length, list = [];
-  for (let index = 0; index < HAND_SIZES.length; index++) {
+  const n = game.names.length, list = [], sizes = rules().hand_sizes;
+  for (let index = 0; index < sizes.length; index++) {
     const numbers = game.entries.slice(index * perHand(), (index + 1) * perHand());
-    const dealer = (game.dealer + index) % n, size = HAND_SIZES[index];
+    const dealer = (game.dealer + index) % n, size = sizes[index];
     const order = game.names.map((_, i) => (dealer + 1 + i) % n), bids = Array(n).fill(null), won = Array(n).fill(null);
     order.forEach((player, i) => { bids[player] = numbers[i] ?? null; won[player] = numbers[n + i] ?? null; });
     const done = numbers.length === perHand();
     if (done) won[dealer] = size - won.reduce((sum, w) => sum + w, 0);
-    list.push({ index, cards: size, trumps: TRUMP_ORDER[index % TRUMP_ORDER.length], dealer, order, bids, won, done, entered: numbers.length });
+    list.push({ index, cards: size, trumps: game.trumps[index], dealer, order, bids, won, done, entered: numbers.length });
     if (!done) break;
   }
   return list;
@@ -95,9 +106,13 @@ function renderSetup(main, actions) {
     game.dealer = Math.min(game.dealer, n - 1); changed();
   }));
   block.append(count); main.append(block);
+  const choices = el("section", "block"); choices.append(el("span", "label", "The hands"));
+  for (const setting of BLOB_SETTINGS) choices.append(settingRow(setting, game.settings[setting.id], value => { game.settings[setting.id] = value; changed(); }));
+  if (game.settings.random_trumps) choices.append(el("p", "note", "The tracker picks trumps for you, and shows them at the start of each hand."));
+  main.append(choices);
   actions.append(textButton("btn primary", "Start keeping score", () => {
     game.names = game.names.map((name, i) => name.trim() || "Player " + (i + 1));
-    game.entries = []; game.started = true; changed();
+    game.entries = []; game.trumps = trumpsFor(game.settings); game.started = true; changed();
   }));
 }
 
@@ -119,7 +134,7 @@ function renderEntry(actions, hand) {
   if (hand.entered < n) {
     const left = hand.cards - sum(hand.bids), blocked = player === hand.dealer && left >= 0 ? left : null;
     actions.append(el("h2", null, "What does " + name + " bid?"), numberKeys(hand.cards, blocked, enter));
-    const special = hand.cards === 4 ? "Blind: bid before looking at your cards." : hand.cards === 1 ? "On your head: look at everyone’s card but your own." : "";
+    const special = game.settings.blind.includes(hand.cards) ? "Blind: bid before looking at your cards." : hand.cards === 1 ? "On your head: look at everyone’s card but your own." : "";
     const rule = blocked === null ? "" : name + " dealt, so cannot bid " + blocked + " and make the bids add up.";
     if (rule || special) actions.append(el("p", "note", rule || special));
   } else {
@@ -130,8 +145,8 @@ function renderEntry(actions, hand) {
 }
 
 function renderEdit(main, actions) {
-  const size = HAND_SIZES[editing.index], bids = sum(editing.bids), won = sum(editing.won);
-  main.append(handLine(editing.index));
+  const size = rules().hand_sizes[editing.index], bids = sum(editing.bids), won = sum(editing.won);
+  main.append(handLine(editing.index, game.trumps[editing.index], rules()));
   for (const [title, numbers] of [["Bids", editing.bids], ["Tricks won", editing.won]]) {
     const block = el("section", "block"); block.append(el("span", "label", title + ": " + sum(numbers) + " of " + size));
     game.names.forEach((name, i) => {
@@ -153,26 +168,32 @@ function renderEdit(main, actions) {
 function draw() {
   const main = document.getElementById("main"), actions = document.getElementById("actions"), sub = document.getElementById("sub");
   main.textContent = ""; actions.textContent = "";
-  document.getElementById("undo").hidden = !game.started || editing !== null;
+  document.getElementById("undo").hidden = !game.started || editing !== null || showScores;
   document.getElementById("undo").disabled = !game.entries.length;
   document.getElementById("fresh").hidden = !game.started;
   if (!game.started) { sub.textContent = "New game"; renderSetup(main, actions); return; }
 
   const list = hands(), done = list.filter(hand => hand.done), current = list[list.length - 1];
   if (editing) { sub.textContent = "Changing hand " + (editing.index + 1); renderEdit(main, actions); return; }
-  const scores = scoreboard("Scoreboard", game.names, done, index => { editing = { index, bids: done[index].bids.slice(), won: done[index].won.slice() }; draw(); });
+  const scores = () => scoreboard("Scoreboard", game.names, done, index => { editing = { index, bids: done[index].bids.slice(), won: done[index].won.slice() }; draw(); });
   if (current.done) {
     const totals = blobTotals(game.names.length, done), fewest = Math.min(...totals);
-    sub.textContent = "Game over"; main.append(scores);
+    sub.textContent = "Game over"; main.append(scores());
     actions.append(el("p", "say", winnersText(totals.flatMap((n, i) => n === fewest ? [i] : []), i => game.names[i])));
     actions.append(textButton("btn primary", "Play again", startAgain));
     return;
   }
-  sub.textContent = "Hand " + (current.index + 1) + " of " + HAND_SIZES.length;
-  main.append(handLine(current.index)); renderTable(main, current); main.append(scores);
+  sub.textContent = "Hand " + (current.index + 1) + " of " + rules().hand_sizes.length;
+  const open = value => () => { showScores = value; draw(); };
+  if (showScores) {
+    main.append(scores()); actions.append(textButton("btn primary", "Back to hand " + (current.index + 1), open(false)));
+    return;
+  }
+  main.append(handLine(current.index, current.trumps, rules())); renderTable(main, current);
+  main.append(textButton("btn", "View scoreboard", open(true)));
   renderEntry(actions, current);
 }
-function startAgain() { game.entries = []; game.started = false; editing = null; changed(); }
+function startAgain() { game.entries = []; game.started = false; editing = null; showScores = false; changed(); }
 
 document.getElementById("undo").addEventListener("click", undo);
 document.getElementById("fresh").addEventListener("click", event => {

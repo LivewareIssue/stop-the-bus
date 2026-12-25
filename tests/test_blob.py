@@ -124,6 +124,96 @@ def test_the_order_of_hands_trumps_and_dealers() -> None:
     assert [dealer for _, _, dealer in seen] == [index % 4 for index in range(13)]
 
 
+def trumps_dealt(games: int = 1, **settings: Any) -> list[str | None]:
+    """What was trumps in every hand of some games, played one after another by the same people."""
+    doc = blob.new_game({"name": "Ann", "bots": 2} | settings)
+    doc["seats"] = [{"name": f"P{seat}", "kind": "human"} for seat in range(3)]
+    seen: list[str | None] = []
+    for number in range(games):
+        if number:
+            blob.play_again(doc, number)
+        else:
+            blob.begin_game(doc)
+        while doc["phase"] != "game_over":
+            if doc["phase"] in blob.BETWEEN_HANDS:
+                move_on(doc)
+            elif doc["phase"] == "bid":
+                blob.make_bid(doc, doc["turn"], blob.allowed_bids(doc, doc["turn"])[0])
+            else:
+                blob.play_card(doc, doc["turn"], blob.legal_cards(doc, doc["turn"])[0])
+        assert [r["cards"] for r in doc["rounds"]] == blob.hand_sizes(doc)
+        seen += [finished["trumps"] for finished in doc["rounds"]]
+    return seen
+
+
+def test_trumps_can_leave_out_no_trumps_or_be_random() -> None:
+    random.seed(3)
+    assert trumps_dealt(games=2) == [*"HCDS", None, *"HCDS", None, *"HCD"] * 2
+    assert trumps_dealt(games=2, no_trumps=False) == [*"HCDSHCDSHCDSH"] * 2
+
+    # Over 260 hands each choice comes up often, and the same one can come up twice running
+    anything = trumps_dealt(games=20, random_trumps=True)
+    assert set(anything) == {*"HCDS", None} and min(map(anything.count, anything)) > 30
+    suits = trumps_dealt(games=20, random_trumps=True, no_trumps=False)
+    assert set(suits) == set("HCDS") and min(map(suits.count, suits)) > 40
+    assert any(a == b for a, b in zip(suits, suits[1:], strict=False))
+
+
+def test_the_choices_for_a_new_game_are_checked(fresh_store: MemoryStore) -> None:
+    create = {"op": "create", "kind": "blob", "name": "Ann", "bots": 2}
+    usual = {"back_up": True, "random_trumps": False, "no_trumps": True, "blind": [4]}
+    assert fresh_store.get(ok(create)["game"]).items() >= usual.items()
+    chosen = {"back_up": False, "random_trumps": True, "no_trumps": False, "blind": [3, 4]}
+    assert fresh_store.get(ok(create | chosen)["game"]).items() >= chosen.items()
+    for blind in ([], [3], [4, 3, 4]):
+        made = fresh_store.get(ok(create | {"blind": blind})["game"])
+        assert made["blind"] == sorted(set(blind))
+
+    bad: list[dict[str, Any]] = [{"random_trumps": "yes"}, {"no_trumps": 1}, {"back_up": None}]
+    bad += [{"blind": blind} for blind in (True, 4, None, [5], ["4"], [[4]])]
+    for choice in bad:
+        assert call(create | choice)[0] == 400, choice
+
+
+def test_a_game_can_end_after_the_hand_of_one() -> None:
+    random.seed(5)
+    assert trumps_dealt(games=2, back_up=False) == [*"HCDS", None, *"HC"] * 2
+
+    doc = blob.new_game({"name": "Ann", "bots": 0, "back_up": False})
+    doc["people"] = [{"name": f"P{s}", "key": f"k{s}", "seat": s} for s in range(3)]
+    doc["seats"] = [{"name": f"P{seat}", "kind": "human"} for seat in range(3)]
+    blob.begin_game(doc)
+    while doc["phase"] != "game_over":
+        assert doc["phase"] != "scores", "the final scores come next, so there are none before"
+        view = blob.view(doc, 0)
+        assert view["hand_sizes"] == [7, 6, 5, 4, 3, 2, 1] and not view["scores_next"]
+        if doc["phase"] == "hand_over":
+            move_on(doc)
+        elif doc["phase"] == "bid":
+            blob.make_bid(doc, doc["turn"], blob.allowed_bids(doc, doc["turn"])[0])
+        else:
+            blob.play_card(doc, doc["turn"], blob.legal_cards(doc, doc["turn"])[0])
+    final = blob.view(doc, 0)
+    assert len(final["rounds"]) == 7 and final["winners"]
+
+
+@pytest.mark.parametrize("blind", [[], [3], [4], [3, 4]])
+def test_which_hands_are_blind_can_be_chosen(blind: list[int]) -> None:
+    pack = blob.full_pack()
+    for size in (2, 3, 4, 5):
+        hands = [pack[size * seat : size * (seat + 1)] for seat in range(3)]
+        doc = dealt(hands, blind=blind)
+        view = blob.view(doc, 0)
+        assert view["hidden"] == ("blind" if size in blind else None)
+        assert view["hand"] == ([] if size in blind else hands[0])
+        # An agent bidding blind makes the same of any cards, because it cannot see them
+        swapped = dealt([hands[1], hands[0], hands[2]], blind=blind)
+        same = blob.judge("bid", blob.bid_options(doc, 0)) == blob.judge(
+            "bid", blob.bid_options(swapped, 0)
+        )
+        assert same == (size in blind)
+
+
 def test_the_page_and_the_tracker_use_the_same_order() -> None:
     script = (Path(blob.__file__).parent / "blob.js").read_text(encoding="utf-8")
     found = {

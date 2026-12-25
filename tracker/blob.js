@@ -1,16 +1,22 @@
 "use strict";
-// Shared by the Blob game and the Blob score tracker: the order of the hands, the number keys and
-// the scoreboard. Loaded after room.js and tricks.js.
+// Shared by the Blob game and the Blob score tracker: the order of the hands, the choices for a new
+// game, the number keys and the scoreboard. Loaded after room.js and tricks.js.
 //
 // A finished hand is { cards, trumps, bids, won }, with one bid and one number of tricks for each
 // player. The order of the hands is the same as in blob.py.
 const HAND_SIZES = [7, 6, 5, 4, 3, 2, 1, 2, 3, 4, 5, 6, 7];
 const TRUMP_ORDER = ["H", "C", "D", "S", null];
-const SPECIAL_HANDS = { 4: "blind", 1: "on your head" };
+const BLOB_SETTINGS = [
+  { id: "back_up", label: "Hands", value: true, options: [["7-1-7", true], ["7-1", false]] },
+  { id: "random_trumps", label: "Trumps", value: false, options: [["In order", false], ["Random", true]] },
+  { id: "no_trumps", label: "No trumps hands", value: true, options: [["On", true], ["Off", false]] },
+  { id: "blind", label: "Blind on", value: [4], options: [["3 cards", 3], ["4 cards", 4]] },
+];
 
-function handTitle(index) {
-  const size = HAND_SIZES[index];
-  return "Hand " + (index + 1) + " of " + HAND_SIZES.length + ": " + cards(size) + (SPECIAL_HANDS[size] ? ", " + SPECIAL_HANDS[size] : "");
+// `rules` is anything with the game's hand_sizes and which of them are blind
+function handTitle(index, rules) {
+  const size = rules.hand_sizes[index], special = size === 1 ? ", on your head" : rules.blind.includes(size) ? ", blind" : "";
+  return "Hand " + (index + 1) + " of " + rules.hand_sizes.length + ": " + cards(size) + special;
 }
 function blobsText(n) { return n === 0 ? "no blobs" : n + (n === 1 ? " blob" : " blobs"); }
 function blobTotals(players, hands) {
@@ -22,11 +28,11 @@ function bidsText(total, size) {
   return total > size ? "Fighting for them: " + (total - size) + " over" : "Losing them: " + (size - total) + " under";
 }
 
-// The line above the table: which hand it is, and what is trumps
-function handLine(index) {
-  const line = el("p", "bus trumps-line"), right = el("span"), letter = TRUMP_ORDER[index % TRUMP_ORDER.length];
-  if (letter) right.append("Trumps ", suitSpan(letter, "suit-big")); else right.append("No trumps");
-  line.append(el("span", null, handTitle(index)), right);
+// The line above the table: which hand it is, and what is trumps, or null for no trumps
+function handLine(index, trumps, rules) {
+  const line = el("p", "bus trumps-line"), right = el("span");
+  if (trumps) right.append("Trumps ", suitSpan(trumps, "suit-big")); else right.append("No trumps");
+  line.append(el("span", null, handTitle(index, rules)), right);
   return line;
 }
 

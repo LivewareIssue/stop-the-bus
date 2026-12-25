@@ -11,7 +11,8 @@ A small site for playing card games on phones, served by one AWS Lambda function
   everyone can see at the table (what each opponent drew and threw, and whether they stopped
   the bus) and on your turn the `SimpleAgent` says what it would do.
 - **The Blob tracker** (`blob-tracker/`) keeps score for a real game of Blob. You enter the bids
-  and the tricks, and it works out the blobs. It uses the same scoreboard as the online game.
+  and the tricks, and it works out the blobs. It uses the same scoreboard as the online game, and
+  has the same choices about the hands.
 - The home page lists these, and the games the phone has taken part in, so a game in progress
   can be picked up again.
 

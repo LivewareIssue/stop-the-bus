@@ -81,7 +81,7 @@ function renderTurn(actions) {
 
 // Move everyone on: to the next hand, or to the scores on the doors if they come first
 function renderNext(actions) {
-  const text = view.scores_next ? "Scores on the doors" : "Deal the next hand (" + cards(HAND_SIZES[view.hand_number]) + ")";
+  const text = view.scores_next ? "Scores on the doors" : "Deal the next hand (" + cards(view.hand_sizes[view.hand_number]) + ")";
   actions.append(textButton("btn primary", text, () => send({ op: "next", hand_number: view.hand_number, phase: view.phase })));
   if (!view.scores_next && view.seats.filter(s => s.kind === "human").length > 1) actions.append(el("p", "note", "Anyone can deal."));
 }
@@ -107,14 +107,14 @@ startRoom({
   kind: "blob",
   name: "Blob",
   blurb: "Bid how many tricks you will win, then win exactly that many. You get a blob for every trick you are out by, and the fewest blobs wins.",
-  settings: [],
+  settings: BLOB_SETTINGS,
   minPlayers: 3,
   maxPlayers: 7,
-  subtitle: v => "Hand " + v.hand_number + " of " + HAND_SIZES.length,
+  subtitle: v => "Hand " + v.hand_number + " of " + v.hand_sizes.length,
   waiting: v => betweenHands() || v.turn !== v.you,
   render(main, actions) {
     if (view.phase === "scores") { main.append(scores("Scores on the doors")); renderNext(actions); return; }
-    main.append(handLine(view.hand_number - 1));
+    main.append(handLine(view.hand_number - 1, view.trumps, view));
     if (betweenHands()) { renderResult(main, actions); return; }
     renderSeats(main);
     if (view.phase === "play") main.append(trickBlock());

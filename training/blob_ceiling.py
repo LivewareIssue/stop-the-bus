@@ -124,7 +124,7 @@ def think(
 
 
 def play_game(kind: str, players: int, me: int, trials: int) -> tuple[list[int], list[Doc]]:
-    doc: Doc = {"seats": [{"kind": "human"}] * players, "games_played": 0, "held": [], "errors": []}
+    doc: Doc = blob.new_game({"bots": 0}) | {"seats": [{"kind": "human"}] * players}
     blob.begin_game(doc)
     sharpest, typical, sloppiest = blob.JUDGEMENT_ERRORS[players]
     if kind in ("sharpest", "sloppiest"):

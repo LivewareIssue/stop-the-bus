@@ -93,6 +93,8 @@ footer { padding: 6px 16px 12px; display: flex; align-items: center; justify-con
 input[type="text"], select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-height: 42px; width: 100%; }
 .stepper { display: flex; align-items: center; gap: 8px; }
 .stepper button { width: 42px; height: 42px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); font-size: 1.2rem; font-weight: 700; }
+.options { display: flex; gap: 6px; }
+.options .btn { min-height: 42px; padding: 6px 12px; font-size: .9rem; }
 .stepper output { min-width: 1.6em; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
 .note { margin: 0; color: var(--muted); font-size: .88rem; }
 .err { margin: 0; color: var(--warn); font-size: .9rem; font-weight: 600; }

@@ -42,12 +42,8 @@ def play(job: tuple[int, float, dict[str, Any], float]) -> Samples:
     end: float = time.time() + seconds
     while time.time() < end:
         players: int = random.choice(TABLES)
-        doc: Any = {
-            "seats": [{"kind": "human"}] * players,
-            "games_played": 0,
-            "held": [],
-            "errors": [0],
-        }
+        doc: Any = blob.new_game({"bots": 0})
+        doc.update(seats=[{"kind": "human"}] * players, errors=[0])
         blob.begin_game(doc)
         notes: list[tuple[str, int, float, list[float]]] = []
         while doc["phase"] != "game_over":

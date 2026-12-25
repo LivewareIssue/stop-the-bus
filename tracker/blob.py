@@ -3,17 +3,21 @@
 Everyone bids how many tricks they will win, then tries to win exactly that many. The tricks
 themselves are played as in `trumps.py`, which this is built on.
 
-House rules in force:
+House rules in force, with the choices that whoever creates the game can make:
 
-- There are 13 hands: 7 cards each, one fewer every hand down to 1, then back up to 7.
-- Trumps go round in order: hearts, clubs, diamonds, spades, then a hand with no trumps.
+- There are 13 hands: 7 cards each, one fewer every hand down to 1, then back up to 7. The game
+  can end after the hand of 1 instead.
+- Trumps go round in order: hearts, clubs, diamonds, spades, then a hand with no trumps. They can
+  be picked at random for each hand instead, and the hands with no trumps can be left out.
 - Bidding starts on the dealer's left, and so does the play. The dealer bids last, and may not
   make the bids add up to the number of tricks. The deal moves one place clockwise every hand.
 - Winning exactly what you bid costs nothing. Otherwise you get a blob for every trick you were
   out by, over or under. The fewest blobs wins, and a tie is shared.
-- A hand of 4 is blind: you only see your cards once you have bid.
+- A hand of 4 is blind: you only see your cards once you have bid. So can a hand of 3 be, and
+  either can be played open.
 - The hand of 1 is on your head: you see everyone's card except your own.
-- Nobody sees the running scores, except once: "scores on the doors", after the hand of 1.
+- Nobody sees the running scores, except once: "scores on the doors", after the hand of 1, if
+  there are more hands to come.
 
 Cards are written as rank then suit letter, e.g. "10S" or "AH". Like every game on the site, a
 game is one JSON document that is loaded, changed by one action, and saved.
@@ -48,7 +52,8 @@ MAX_PLAYERS: int = 7
 
 HAND_SIZES: tuple[int, ...] = (7, 6, 5, 4, 3, 2, 1, 2, 3, 4, 5, 6, 7)
 TRUMP_ORDER: tuple[str | None, ...] = ("H", "C", "D", "S", None)
-BLIND_SIZE: int = 4
+# The hands that can be blind
+BLIND_SIZES: tuple[int, ...] = (3, 4)
 HEAD_SIZE: int = 1
 # Scores on the doors comes after this many hands
 SCORES_AFTER: int = HAND_SIZES.index(HEAD_SIZE) + 1
@@ -64,8 +69,25 @@ MAX_STEPS_PER_REQUEST: int = 2000
 
 def new_game(settings: Doc) -> Doc:
     """A new waiting room for a game of Blob."""
+    choices: Doc = {
+        # Whether the hands go back up to 7 after the hand of 1
+        "back_up": settings.get("back_up", True),
+        # Whether trumps are picked at random for each hand, instead of going round in order
+        "random_trumps": settings.get("random_trumps", False),
+        # Whether some hands have no trumps
+        "no_trumps": settings.get("no_trumps", True),
+    }
+    if not all(isinstance(choice, bool) for choice in choices.values()):
+        raise GameError("Each choice about the hands must be true or false")
+    blind: object = settings.get("blind", [4])
+    if not isinstance(blind, list) or any(size not in BLIND_SIZES for size in blind):
+        raise GameError("Only hands of 3 and 4 can be blind")
+
     doc: Doc = rooms.new_room(KIND, settings.get("name"), settings.get("bots", 2), MAX_PLAYERS)
     return doc | {
+        **choices,
+        # Which sizes of hand are blind
+        "blind": [size for size in BLIND_SIZES if size in blind],
         "hand_number": 0,
         "hand_size": 0,
         "dealer": 0,
@@ -112,13 +134,26 @@ def begin_game(doc: Doc) -> None:
     run(doc)
 
 
+def hand_sizes(doc: Doc) -> list[int]:
+    """How many cards each hand of the game has."""
+    return list(HAND_SIZES if doc["back_up"] else HAND_SIZES[:SCORES_AFTER])
+
+
+def next_trumps(doc: Doc) -> str | None:
+    """What is trumps in the hand about to be dealt."""
+    choices: list[str | None] = [t for t in TRUMP_ORDER if t is not None or doc["no_trumps"]]
+    if doc["random_trumps"]:
+        return random.choice(choices)
+    return choices[doc["hand_number"] % len(choices)]
+
+
 def deal_hand(doc: Doc) -> None:
     players: int = len(doc["seats"])
-    size: int = HAND_SIZES[doc["hand_number"]]
+    size: int = hand_sizes(doc)[doc["hand_number"]]
     pack: list[str] = full_pack()
     random.shuffle(pack)
 
-    doc["trumps"] = TRUMP_ORDER[doc["hand_number"] % len(TRUMP_ORDER)]
+    doc["trumps"] = next_trumps(doc)
     doc["hand_number"] += 1
     doc["hand_size"] = size
     doc["hands"] = [sort_hand([pack.pop() for _ in range(size)]) for _ in range(players)]
@@ -190,7 +225,7 @@ def finish_hand(doc: Doc) -> None:
         }
     )
     doc["turn"] = None
-    if doc["hand_number"] < len(HAND_SIZES):
+    if doc["hand_number"] < len(hand_sizes(doc)):
         doc["phase"] = "hand_over"
         return
 
@@ -345,7 +380,7 @@ def bid_options(doc: Doc, seat: int) -> dict[int, Option]:
     hand: list[str] = []
     if size == HEAD_SIZE:
         chances: list[float] = [head_chance(doc, seat)]
-    elif size == BLIND_SIZE:
+    elif size in doc["blind"]:
         chances = [1 / players] * size
     else:
         hand = doc["hands"][seat]
@@ -365,7 +400,7 @@ def bid_options(doc: Doc, seat: int) -> dict[int, Option]:
         left_each,
         sum(bid == 0 for bid in made),
         size == HEAD_SIZE,
-        size == BLIND_SIZE,
+        size in doc["blind"],
     ]
     return {
         bid: (
@@ -497,7 +532,7 @@ def hidden(doc: Doc, seat: int) -> str | None:
     """Why a player may not look at their own cards now, or None if they may."""
     if doc["hand_size"] == HEAD_SIZE:
         return "head"
-    if doc["hand_size"] == BLIND_SIZE and doc["bids"][seat] is None:
+    if doc["hand_size"] in doc["blind"] and doc["bids"][seat] is None:
         return "blind"
     return None
 
@@ -607,6 +642,8 @@ def view(doc: Doc, person: int) -> Doc:
         "phase": doc["phase"],
         "hand_size": doc["hand_size"],
         "hand_number": doc["hand_number"],
+        "hand_sizes": hand_sizes(doc),
+        "blind": doc["blind"],
         "games_played": doc["games_played"],
         "dealer": doc["dealer"],
         "trumps": doc["trumps"],
