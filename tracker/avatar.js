@@ -16,30 +16,33 @@
 const Avatar = (() => {
 const LINE = "#2a2430", HEAD = "translate(14 2) scale(.72)";
 
-// Every choice, in the order the customiser offers them: [id, label]. The first is the default
+// Every choice, in the order the customiser offers them: [id, label]. The first is the default,
+// apart from those in USUAL
 const CHOICES = {
   gender: [["woman", "Woman"], ["man", "Man"]],
+  age: [["young", "Young"], ["adult", "Adult"], ["middle", "Middle aged"], ["old", "Old"], ["ancient", "Ancient"]],
   face: [["oval", "Oval"], ["round", "Round"], ["square", "Square"], ["heart", "Heart"], ["long", "Long"], ["strong", "Strong jaw"], ["soft", "Soft"]],
   nose: [["button", "Button"], ["round", "Round"], ["long", "Long"], ["wide", "Wide"], ["pointed", "Pointed"], ["curved", "Curved"]],
-  brows: [["natural", "Natural"], ["thin", "Thin"], ["arched", "Arched"], ["straight", "Straight"], ["thick", "Thick"], ["bushy", "Bushy"], ["joined", "Joined up"]],
+  brows: [["natural", "Natural"], ["thin", "Thin"], ["arched", "Arched"], ["straight", "Straight"], ["thick", "Thick"], ["bushy", "Bushy"]],
   ears: [["normal", "Normal"], ["small", "Small"], ["large", "Large"], ["pointed", "Pointed"]],
-  details: [["none", "None"], ["freckles", "Freckles"], ["rosy", "Rosy cheeks"], ["spot", "Beauty spot"], ["dimples", "Dimples"], ["lines", "Laugh lines"], ["scar", "Scar"]],
   hair: [["short", "Short"], ["none", "Bald"], ["buzz", "Buzz cut"], ["fade", "Fade"], ["crop", "Cropped fringe"], ["side", "Side parting"], ["slick", "Slicked back"], ["quiff", "Quiff"], ["pompadour", "Pompadour"], ["spiky", "Spiky"], ["messy", "Messy"], ["curtains", "Curtains"], ["flat", "Flat top"], ["mohawk", "Mohawk"], ["curlytop", "Curly top"], ["curly", "Curly"], ["afro", "Afro"], ["receding", "Receding"], ["sides", "Bald on top"], ["topknot", "Top knot"], ["cornrows", "Cornrows"], ["locs", "Locs"], ["pixie", "Pixie cut"], ["bob", "Bob"], ["bobfringe", "Bob, fringe"], ["wavybob", "Wavy bob"], ["long", "Long"], ["longfringe", "Long, fringe"], ["swept", "Side swept"], ["wavy", "Long waves"], ["curls", "Long curls"], ["halfup", "Half up"], ["ponytail", "Ponytail"], ["highpony", "High ponytail"], ["bunches", "Bunches"], ["plaits", "Two plaits"], ["plait", "Side plait"], ["bun", "Bun"], ["buns", "Space buns"]],
   beard: [["none", "None"], ["light", "Light stubble"], ["stubble", "Stubble"], ["moustache", "Moustache"], ["pencil", "Pencil"], ["handlebar", "Handlebar"], ["walrus", "Walrus"], ["horseshoe", "Horseshoe"], ["soul", "Soul patch"], ["goatee", "Goatee"], ["vandyke", "Van Dyke"], ["circle", "Circle beard"], ["strap", "Chin strap"], ["chops", "Mutton chops"], ["short", "Short beard"], ["full", "Full beard"], ["pointed", "Pointed beard"], ["long", "Long beard"], ["forked", "Forked beard"], ["plaited", "Plaited beard"], ["wizard", "Wizard"]],
   top: [["vneck", "T-shirt, V neck"], ["uneck", "T-shirt, U neck"], ["shirt", "Shirt"], ["jumper", "Jumper"], ["hoodie", "Hoodie"], ["top1", "Top 1"], ["top2", "Top 2"], ["top3", "Top 3"], ["top4", "Top 4"], ["top5", "Top 5"], ["top6", "Top 6"]],
   pattern: [["plain", "Plain"], ["stripes", "Stripes"], ["pinstripes", "Pinstripes"], ["diagonal", "Diagonal"], ["gingham", "Gingham"], ["tartan", "Tartan"], ["dots", "Dots"], ["stars", "Stars"], ["hearts", "Hearts"], ["flowers", "Flowers"], ["zigzag", "Zigzag"], ["diamonds", "Diamonds"], ["waves", "Waves"], ["camo", "Camouflage"]],
-  glasses: [["none", "None"], ["round", "Round"], ["square", "Square"], ["sun", "Sunglasses"]],
+  glasses: [["none", "None"], ["round", "Round"], ["oval", "Oval"], ["square", "Square"], ["rectangle", "Rectangle"], ["hexagon", "Hexagon"], ["cateye", "Cat eye"], ["aviator", "Aviator"], ["halfmoon", "Half moon"], ["sun", "Sunglasses"]],
 };
+const USUAL = { age: "adult" };
 // Colours can be anything. These are where they start
 const COLOURS = { skin: "#f1c7a5", hairColour: "#6b4226", topColour: "#1f9384", patternColour: "#ffffff", background: "#c9eadf" };
 const LIKELY_SKIN = ["#ffe3d3", "#f8cfae", "#f1c7a5", "#e2ab7c", "#c78f5c", "#9a623d", "#70462d"];
-const LIKELY_HAIR = ["#2f2a2e", "#3d2a20", "#6b4226", "#8a5a33", "#c99b52", "#edc866", "#d0662a", "#a5432a", "#b9bcc4"];
+const LIKELY_HAIR = ["#2f2a2e", "#3d2a20", "#6b4226", "#8a5a33", "#c99b52", "#edc866", "#d0662a", "#a5432a"];
+const LIKELY_GREY = ["#8f929b", "#b9bcc4", "#d3d5da", "#f0efec"];
 
 function clean(look) {
   const tidy = {};
   for (const [part, options] of Object.entries(CHOICES)) {
     const wanted = look && look[part];
-    tidy[part] = (options.find(o => o[0] === wanted) || options[0])[0];
+    tidy[part] = options.some(o => o[0] === wanted) ? wanted : USUAL[part] || options[0][0];
   }
   for (const [part, usual] of Object.entries(COLOURS)) {
     const wanted = look && look[part];
@@ -58,13 +61,14 @@ function random() {
   const look = {};
   for (const [part, options] of Object.entries(CHOICES)) look[part] = pick(options)[0];
   // Extras on everyone would make the surprises look alike
-  if (look.gender === "woman" || Math.random() < .5) look.beard = "none";
+  look.age = pick(["young", "young", "adult", "adult", "adult", "middle", "middle", "old", "ancient"]);
+  if (look.gender === "woman" || look.age === "young" || Math.random() < .5) look.beard = "none";
   if (look.gender === "man" && look.top.startsWith("top")) look.top = pick(["vneck", "uneck", "shirt", "jumper", "hoodie"]);
   if (Math.random() < .8 && look.ears === "pointed") look.ears = "normal";
   if (Math.random() < .6) look.glasses = "none";
-  if (Math.random() < .5) look.details = "none";
   if (Math.random() < .4) look.pattern = "plain";
-  return Object.assign(look, { skin: pick(LIKELY_SKIN), hairColour: pick(LIKELY_HAIR), topColour: anyColour(.55, .5), patternColour: anyColour(.7, .85), background: anyColour(.6, .85) });
+  const hairs = { middle: [...LIKELY_HAIR, ...LIKELY_GREY], old: LIKELY_GREY, ancient: LIKELY_GREY }[look.age] || LIKELY_HAIR;
+  return Object.assign(look, { skin: pick(LIKELY_SKIN), hairColour: pick(hairs), topColour: anyColour(.55, .5), patternColour: anyColour(.7, .85), background: anyColour(.6, .85) });
 }
 
 /* ---------- drawing ---------- */
@@ -104,7 +108,7 @@ function jawline([cheek, jaw, low, chin, bottom], from, out) {
 }
 function headShape(face) { return `${jawline(face, 43, 0)} C${50 + face[0]} 26 64 16 50 16 C36 16 ${50 - face[0]} 26 ${50 - face[0]} 43 Z`; }
 
-function eye(x) { return dot(x, 47, 3.3, LINE, 0) + dot(x + 1.1, 45.9, 1.1, "#fff", 0); }
+function eye(x, r) { return dot(x, 47, r, LINE, 0) + dot(x + r / 3, 47 - r / 3, r / 3, "#fff", 0); }
 const LASHES = mirrored(shape("M36.9 45.6 L33.6 44.2 M37.7 44.2 L35.2 41.7", null, 1.7));
 const SMILE = shape("M42.5 61 C45 65.5 55 65.5 57.5 61");
 const NOSES = {
@@ -124,7 +128,6 @@ const BROWS = {
   straight: c => brow("M35 37.8 H44.8", c, 2.8),
   thick: c => brow(BROW, c, 4.4),
   bushy: c => brow("M35.6 38.6 C37.6 36.8 41.6 36.8 44.2 38", c, 4.2) + brow("M34.8 37.6 L33.8 36.6 M37 36.2 L36.4 34.8 M39.6 35.6 L39.6 34.2 M42.4 36 L43.2 34.8 M44.6 37.4 L45.8 36.8", c, 1.8),
-  joined: c => brow(BROW, c, 3) + `<path d="M44.6 38 C47 39.6 53 39.6 55.4 38" fill="none" stroke="${c}" stroke-width="2.4"/>`,
 };
 const EARS = {
   normal: (x, skin) => dot(x, 48, 5, skin),
@@ -132,15 +135,24 @@ const EARS = {
   large: (x, skin) => dot(x - 1, 47, 7, skin) + faint(`M${x - 3.6} 45.4 C${x - 2.6} 43.4 ${x} 43.4 ${x} 46`),
   pointed: (x, skin) => shape(`M${x + 2} 42 C${x - 3} 41 ${x - 8} 36 ${x - 10} 31 C${x - 11} 41 ${x - 7} 52 ${x + 2} 53 Z`, skin),
 };
-function blush(opacity) { return mirrored(`<circle cx="35" cy="56" r="4.4" fill="#e8505b" fill-opacity="${opacity}"/>`); }
-const DETAILS = {
-  none: () => blush(.16),
-  freckles: skin => blush(.16) + mirrored([[32, 53.5], [35.5, 52.4], [38.6, 54], [33.6, 56.6], [37, 56.8]].map(([x, y]) => dot(x, y, .85, shade(skin, -.42), 0)).join("")),
-  rosy: () => blush(.5),
-  spot: () => blush(.16) + dot(61.5, 59, 1.25, LINE, 0),
-  dimples: () => blush(.16) + mirrored(shape("M38.6 58.4 C37.4 60 37.6 62 38.8 63.2", null, 1.7)),
-  lines: () => blush(.16) + mirrored(faint("M44 55.4 C41 57 39.6 60 39.8 63 M33.4 50.6 L30.6 52.4 M33 47.8 L29.8 47.6", 1.6)),
-  scar: skin => blush(.16) + `<path d="M62.6 51.6 L68.4 60.6 M62.8 56.4 L66.4 54 M65.2 60 L68.8 57.4" fill="none" stroke="${shade(skin, -.4)}" stroke-width="1.8"/>`,
+// Closer to the nose on a narrow face, so that it stays inside the outline
+function blush([, jaw], opacity) { return mirrored(`<circle cx="${50 - Math.min(15, jaw - 3.8)}" cy="56" r="4.4" fill="#e8505b" fill-opacity="${opacity}"/>`); }
+// The lines on a face build up with age
+function lines(d, strength, width) { return `<path d="${d}" fill="none" stroke="${LINE}" stroke-opacity="${strength}" stroke-width="${width}"/>`; }
+const CHEEK_LINE = "M44 55.6 C41.2 57 39.8 59.6 39.8 62.6", UNDER_EYE = "M36.6 52 C38.2 53.6 41.4 53.8 43.4 52.6", CROWS_FEET = "M32.8 49.6 L30 50.8 M33.6 52 L31.2 54";
+const FOREHEAD = "M40 32 C43 31 46.5 30.8 50 30.8 C53.5 30.8 57 31 60 32", FOREHEAD_TOP = "M42 28.2 C47 27 53 27 58 28.2";
+// How each age changes the shape of the face, the size of the eyes and the cheeks. Then what goes
+// over the eyes
+const AGES = {
+  young: { face: [.4, -.6, -1.4, -1, -2.4], eyes: 4.1, skin: face => blush(face, .38) },
+  adult: { face: [0, 0, 0, 0, 0], eyes: 3.3, skin: face => blush(face, .16) },
+  middle: { face: [0, .4, .4, .6, 0], eyes: 3.2, skin: face => blush(face, .14) + mirrored(lines(`${CHEEK_LINE} ${UNDER_EYE}`, .4, 1.4)) + lines(FOREHEAD, .3, 1.3) },
+  old: { face: [-.4, 1, 1.4, 1.4, .6], eyes: 3, skin: face => blush(face, .12) + mirrored(lines(`${CHEEK_LINE} ${UNDER_EYE}`, .6, 1.6) + lines(CROWS_FEET, .45, 1.4)) + lines(`${FOREHEAD} ${FOREHEAD_TOP}`, .45, 1.4),
+    lids: () => mirrored(lines("M35.6 44.4 C37.6 42.4 42 42.4 44.2 44", .7, 1.6)) },
+  ancient: { face: [-1.2, 1.4, 2.4, 2, 1.6], eyes: 2.9,
+    skin: (face, colour) => blush(face, .1) + [[66.6, 41.4, 1.2], [65.4, 56, 1.5], [62.6, 26, 1.6]].map(([x, y, r]) => dot(x, y, r, shade(colour, -.24), 0)).join("")
+      + mirrored(lines(`${CHEEK_LINE} ${UNDER_EYE} M41.2 65.4 C40.6 67 40.8 68.6 41.6 70`, .75, 1.8) + lines(`${CROWS_FEET} M36 59 C35.2 61 35.4 63 36.4 65`, .5, 1.5)) + lines(`${FOREHEAD} ${FOREHEAD_TOP} M44 24.4 C48 23.6 52 23.6 56 24.4`, .6, 1.5),
+    lids: colour => mirrored(fillOnly("M35.4 46.6 C35.4 41.8 44.6 41.8 44.6 46.6 Z", colour) + shape("M35.2 47.2 C37.4 45.4 42 45.2 44.6 46", null, 1.8)) },
 };
 
 /* ---------- facial hair ---------- */
@@ -253,12 +265,20 @@ const HAIR = {
 const OVER_THE_EARS = ["bob", "bobfringe", "wavybob", "long", "longfringe", "swept", "wavy", "curls"];
 
 /* ---------- glasses ---------- */
-function frames(lens) { return lens(40) + lens(60) + shape("M48.5 46.5 C49.3 45.5 50.7 45.5 51.5 46.5 M31.5 46 L27.5 44.5 M68.5 46 L72.5 44.5", null, 2); }
+const LENS = `fill="#fff" fill-opacity=".28" stroke="${LINE}" stroke-width="2.2"`;
+// One lens, drawn for the left of the picture, then the same on the right, with a bridge and arms
+function frames(lens, bridge, arms) { return mirrored(lens + shape(arms || "M31.5 46 L27.5 44.5", null, 2)) + shape(bridge || "M48.5 46.5 C49.3 45.5 50.7 45.5 51.5 46.5", null, 2); }
 const GLASSES = {
   none: "",
-  round: frames(x => `<circle cx="${x}" cy="47" r="8.5" fill="#fff" fill-opacity=".28" stroke="${LINE}" stroke-width="2.2"/>`),
-  square: frames(x => `<rect x="${x - 8.5}" y="40" width="17" height="13.5" rx="3" fill="#fff" fill-opacity=".28" stroke="${LINE}" stroke-width="2.2"/>`),
-  sun: frames(x => `<path d="M${x - 8.5} 41 H${x + 8.5} V47 C${x + 8.5} 57 ${x - 8.5} 57 ${x - 8.5} 47 Z" fill="${LINE}" stroke="${LINE}" stroke-width="2.2"/><path d="M${x - 4.5} 44.5 L${x - 1.5} 44.5" stroke="#fff" stroke-opacity=".6" stroke-width="1.8"/>`),
+  round: frames(`<circle cx="40" cy="47" r="8.5" ${LENS}/>`),
+  oval: frames(`<ellipse cx="40" cy="47" rx="8.8" ry="6.2" ${LENS}/>`),
+  square: frames(`<rect x="31.5" y="40" width="17" height="13.5" rx="3" ${LENS}/>`),
+  rectangle: frames(`<rect x="30.8" y="42.4" width="17.8" height="9.6" rx="1.8" ${LENS}/>`),
+  hexagon: frames(`<path d="M35.6 39.6 H44.4 L48.8 47 L44.4 54.4 H35.6 L31.2 47 Z" ${LENS}/>`),
+  cateye: frames(`<path d="M48.4 44.6 C48 51 44.4 54 40 54 C34.6 54 32 50.4 31.2 46 L27.4 38.4 C34 40.8 42 39.8 46.4 40.8 C48 41.2 48.6 42.6 48.4 44.6 Z" ${LENS}/>`, null, "M30 43.6 L27 43.8"),
+  aviator: frames(`<path d="M31 43 C31 41 32.4 40.2 35 40.2 H44.6 C47.4 40.2 48.6 41.6 48.2 44 C47.4 50.4 43.6 55.8 39 55.8 C33.6 55.8 31 49.6 31 43 Z" fill="#8a5a33" fill-opacity=".4" stroke="${LINE}" stroke-width="1.8"/>`, "M46 40.2 H54 M48.2 45 C49.2 44.2 50.8 44.2 51.8 45", "M31.2 43.6 L27.5 43.4"),
+  halfmoon: frames(`<path d="M31.6 49.4 H48 C48 59 31.6 59 31.6 49.4 Z" ${LENS}/>`, "M48 50.2 C49.2 49 50.8 49 52 50.2", "M31.6 49.6 L27.4 46"),
+  sun: frames(`<path d="M31.5 41 H48.5 V47 C48.5 57 31.5 57 31.5 47 Z" fill="${LINE}" stroke="${LINE}" stroke-width="2.2"/>`) + `<path d="M35.5 44.5 L38.5 44.5 M55.5 44.5 L58.5 44.5" stroke="#fff" stroke-opacity=".6" stroke-width="1.8"/>`,
 };
 
 /* ---------- clothes ---------- */
@@ -321,7 +341,7 @@ function picture(inside, name, crop) {
 }
 
 function draw(look, { name, crop } = {}) {
-  const a = clean(look), face = FACES[a.face], skin = a.skin, hair = a.hairColour, man = a.gender === "man";
+  const a = clean(look), age = AGES[a.age], face = FACES[a.face].map((size, i) => size + age.face[i]), skin = a.skin, hair = a.hairColour, man = a.gender === "man";
   const [behind, onTop] = HAIR[a.hair], [back, garment] = TOPS[a.top], dark = shade(a.topColour, -.16);
   const id = "avatar-cloth-" + (++drawn);
   let cloth = a.topColour, tile = "";
@@ -339,9 +359,9 @@ function draw(look, { name, crop } = {}) {
     onHead(behind(hair)),
     onBody((back ? back(dark) : "") + shape(BODY, skin, 2) + fillOnly("M44.8 55 H55.2 V59 C54 63.6 46 63.6 44.8 59 Z", LINE, .16) + garment(cloth, a.topColour, dark)),
     onHead([
-      OVER_THE_EARS.includes(a.hair) ? "" : mirrored(ear), shape(headShape(face), skin), DETAILS[a.details](skin),
+      OVER_THE_EARS.includes(a.hair) ? "" : mirrored(ear), shape(headShape(face), skin), age.skin(face, skin),
       BEARDS[a.beard](hair, skin, face), SMILE, NOSES[a.nose], BROWS[a.brows](shade(hair, -.3), man),
-      eye(40) + eye(60), man ? "" : LASHES, onTop(hair), GLASSES[a.glasses],
+      eye(40, age.eyes) + eye(60, age.eyes), age.lids ? age.lids(skin) : "", man ? "" : LASHES, onTop(hair), GLASSES[a.glasses],
     ].join("")),
   ].join(""), name, crop);
 }
