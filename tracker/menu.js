@@ -2,8 +2,8 @@
 // The top bar and the menu, on every page. Loaded after avatar.js and accounts.js, and before the
 // page's own script. It adds itself to the page's <header>.
 //   Menu.show(figures)   what the bar shows beside the menu button. Left alone, it is the balance of
-//                        whoever is logged in. null is nothing, and { pot, account } is for a game
-//   Menu.refresh()       draw it again, after an account has changed
+//                        whoever is logged in. null is nothing, and { pot, person } is for a game
+//   Menu.refresh()       draw it again. It does this by itself when an account changes
 //   Menu.backTo          the address of the game being played, for the pages the menu opens
 const Menu = (() => {
 let figures;
@@ -18,12 +18,12 @@ function iconButton(label, lines, onTap) {
   b.addEventListener("click", onTap); return b;
 }
 const burger = iconButton("Menu", "M2 5 H20 M2 11 H20 M2 17 H20", () => {
-  fill(); sheet.showModal();
-  if (!Menu.backTo && Accounts.current()) Accounts.currentGame().then(game => { current = game; drawCurrent(); });
+  fill(); sheet.showModal(); Accounts.refresh().catch(() => {});   // It shows the last balance it knew
+  if (!Menu.backTo && (Accounts.current() || !KEEPS_ACCOUNTS)) Accounts.currentGame().then(game => { current = game; drawCurrent(); });
 });
 
 function drawBar() {
-  const account = figures === undefined ? Accounts.current() : figures && Accounts.get(figures.account);
+  const account = figures === undefined ? Accounts.current() : figures && figures.person;
   bar.replaceChildren();
   if (figures && figures.pot != null) bar.append(make("span", "bar-pot", "Pot " + Money.brief(figures.pot)));
   if (account) {
@@ -34,10 +34,10 @@ function drawBar() {
 }
 
 // The balance, what is owed, and how far up or down that leaves someone
-function standing(account, title) {
+function standing(account) {
   const list = make("dl", "standing");
   const row = (name, value, cls) => list.append(make("dt", cls, name), make("dd", cls, value));
-  row(title || "Balance", Money.full(account.balance), "first");
+  row("Balance", Money.full(account.balance), "first");
   row("Owed to the bank", Money.full(account.owed));
   row("Overall", Money.change(account.overall));
   list.lastChild.className = tone(account.overall);
@@ -73,7 +73,7 @@ function fill() {
   top.append(who, iconButton("Close the menu", "M4 4 L18 18 M18 4 L4 18", () => sheet.close()));
   inside.append(top);
   if (account) inside.append(standing(account), gameLinks(), links("History", [["Game history", "account/?tab=games"], ["Loan history", "account/?tab=loans"], ["Everyone’s balances", "account/?tab=everyone"]]));
-  else inside.append(links(null, [["Log in", "login/"], ["Create a new account", "login/?new=1"]]));
+  else inside.append(KEEPS_ACCOUNTS ? links(null, [["Log in", "login/"], ["Create a new account", "login/?new=1"]]) : gameLinks());
   sheet.replaceChildren(inside);
 }
 function refresh() { drawBar(); if (sheet.open) fill(); }
@@ -81,9 +81,10 @@ function refresh() { drawBar(); if (sheet.open) fill(); }
 sheet.addEventListener("click", event => { if (event.target === sheet) sheet.close(); });   // Beside the menu
 document.querySelector("header").append(bar); document.body.append(sheet);
 drawBar();
-// The history can change in another tab, or while the browser had this page set aside
+Accounts.listen(refresh);
+// Who is logged in can change in another tab, or while the browser had this page set aside
 window.addEventListener("storage", refresh);
 window.addEventListener("pageshow", event => { if (event.persisted) { sheet.close(); refresh(); } });
 
-return { backTo: null, show(next) { figures = next; refresh(); }, refresh, standing, tone };
+return { backTo: null, show(next) { figures = next; refresh(); }, refresh, tone };
 })();

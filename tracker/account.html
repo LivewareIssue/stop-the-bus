@@ -29,12 +29,19 @@
 // One person's games and loans, and how everyone stands.
 const TABS = { games: "Games", loans: "Loans", everyone: "Everyone" };
 let tab = TABS[params.get("tab")] ? params.get("tab") : "games", whose = params.get("who"), repaying = null;
+let found = null, asked = 0;   // What the server said about the open tab, or null until it answers
 
 function costText(what, { count }) {
   const words = { knock: ["knock", "knocks"], blob: ["blob", "blobs"], hand: ["hand", "hands"], life: ["life", "lives"] }[what];
   return words ? count + " " + words[count === 1 ? 0 : 1] : "start";
 }
 function paidText(game) { return "Paid " + Money.brief(game.cost) + ": " + Object.entries(game.paid).map(([what, paid]) => costText(what, paid)).join(", "); }
+// Who else was in a game, and how each of them did. Empty for a game copied from an old phone
+function withText({ players, agents }) {
+  const others = players.map(p => p.name + " (" + Money.change(p.change) + ")");
+  if (agents) others.push(agents + (agents === 1 ? " agent" : " agents"));
+  return others.length > 1 ? "With " + others.slice(0, -1).join(", ") + " and " + others.at(-1) + "." : others.length ? "With " + others[0] + "." : "";
+}
 function change(pennies) { return el("b", "amount " + Menu.tone(pennies), Money.change(pennies)); }
 function time(at) { return new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); }
 
@@ -43,8 +50,9 @@ function drawGames(main, account) {
   if (going.length) {
     const block = el("section", "block tight"); block.append(el("span", "label", "Being played"));
     for (const game of going) {
-      const [name, path] = Accounts.GAMES[game.kind], a = el("a", "resume"); a.href = "../" + path + "?g=" + encodeURIComponent(game.id);
-      a.append(el("b", null, name), el("span", "go", "Open"), el("small", null, "You’ve put in " + Money.brief(game.cost) + " so far"));
+      // A game can only be opened on the phone that joined it
+      const here = recall("stb-key-" + game.id), a = el(here ? "a" : "div", "resume"); if (here) a.href = Accounts.gamePage(game);
+      a.append(el("b", null, Accounts.GAMES[game.kind][0]), el("span", here ? "go" : "sub", here ? "Open" : "On another phone"), el("small", null, "You’ve put in " + Money.brief(game.cost) + " so far"));
       block.append(a);
     }
     main.append(block);
@@ -58,14 +66,15 @@ function drawGames(main, account) {
     for (const game of games) {
       const row = el("details", "past"), summary = el("summary");
       summary.append(el("span", null, Accounts.GAMES[game.kind][0]), change(game.won - game.cost));
-      row.append(summary, el("p", "note", paidText(game) + "."),
+      row.append(summary);
+      if (withText(game)) row.append(el("p", "note", withText(game)));
+      row.append(el("p", "note", paidText(game) + "."),
         el("p", "note", game.refunded ? "Nobody took the pot, so you got your money back." : game.won ? "Won " + Money.brief(game.won) + " from the " + Money.brief(game.pot) + " pot." : "The pot was " + Money.brief(game.pot) + "."),
         el("p", "note", "Finished at " + time(game.at) + "."));
       block.append(row);
     }
     main.append(block);
   }
-  if (!done.length) main.append(el("p", "note", "Games you play for money will be listed here, by day. Turn on Money when you create a game."));
 }
 
 function repayAmounts(most) { return [100, 200, 500].filter(amount => amount < most).concat(most); }
@@ -85,51 +94,63 @@ function drawLoans(main, account, mine) {
     repaying = Math.min(repaying, most);
     pay.append(el("span", "label", "How much?"), optionButtons("How much to repay", repayAmounts(most).map(amount => [Money.brief(amount), amount]), repaying, amount => { repaying = amount; draw(); }));
     const two = el("div", "two");
-    two.append(textButton("btn", "Cancel", () => { repaying = null; draw(); }), textButton("btn primary", "Repay " + Money.brief(repaying), () => {
-      try { Accounts.repay(account.id, repaying); repaying = null; draw(); } catch (e) { document.getElementById("status").textContent = e.message; }
-    }));
+    const now = textButton("btn primary", "Repay " + Money.brief(repaying), async () => {
+      now.disabled = true;
+      try { await Accounts.repay(repaying); repaying = null; load(); } catch (e) { say(e.message); now.disabled = false; }
+    });
+    two.append(textButton("btn", "Cancel", () => { repaying = null; draw(); }), now);
     pay.append(two);
   }
   main.append(pay);
 }
 
 function drawEveryone(main, me) {
-  const block = el("section", "block tight"), people = Accounts.all().sort((a, b) => b.overall - a.overall);
-  if (!people.length) { main.append(el("p", "note", "Nobody has created an account on this phone yet.")); return; }
+  const block = el("section", "block tight"), people = found.people.sort((a, b) => b.overall - a.overall);
+  if (!people.length) { main.append(el("p", "note", "Nobody has created an account yet.")); return; }
+  if (found.problems.length) {
+    const wrong = el("section", "block"); wrong.append(el("span", "label", "The daily check found a problem"), ...found.problems.map(text => el("p", "note", text + "."))); main.append(wrong);
+  }
   for (const person of people) {
     const row = button("person", () => show("loans", person.id)), who = el("span", "person-who"), figures = el("span", "person-money");
     who.append(el("b", null, person.name + (me && person.id === me.id ? " (you)" : "")), el("small", null, person.owed ? "Owes the bank " + Money.full(person.owed) : "Owes nothing"));
     figures.append(el("b", null, Money.full(person.balance)), el("small", Menu.tone(person.overall), Money.change(person.overall)));
     row.append(Avatar.draw(person.look, { crop: "head" }), who, figures); block.append(row);
   }
-  main.append(block, el("p", "note", "The top figure is their balance. Under it is how far up or down they are once loans are taken off. Tap someone to see their loans."),
-    el("p", "note", "Accounts are kept in this browser for now, so this only lists people who created theirs on this phone."));
+  main.append(block);
 }
 
+function say(text) { document.getElementById("status").textContent = text; }
 function show(nextTab, who) {
-  tab = nextTab; whose = who || null; repaying = null;
+  tab = nextTab; whose = who || null; repaying = null; found = null;
   const address = new URL(location.href); address.searchParams.set("tab", tab);
   if (whose) address.searchParams.set("who", whose); else address.searchParams.delete("who");
-  history.replaceState(null, "", address); draw();
+  history.replaceState(null, "", address); load();
 }
 function draw() {
-  const main = document.getElementById("main"), me = Accounts.current(), account = tab === "loans" && Accounts.get(whose) || me, back = Accounts.wayBack();
+  const main = document.getElementById("main"), me = Accounts.current(), back = Accounts.wayBack();
   main.replaceChildren();
   if (back) { const a = el("a", "btn", "Back to your game"); a.href = back; main.append(a); }
   const tabs = el("div", "options tabs");
   for (const [id, name] of Object.entries(TABS)) {
     const b = textButton("btn" + (id === tab ? " on" : ""), name, () => show(id)); b.setAttribute("aria-pressed", String(id === tab)); tabs.append(b);
   }
-  if (account && tab !== "everyone") main.append(Menu.standing(account, me && account.id === me.id ? "Balance" : account.name + "’s balance"));
   main.append(tabs);
-  if (tab === "everyone") drawEveryone(main, me);
-  else if (!account) { const a = el("a", "btn primary", "Log in"); a.href = Accounts.page("login/", true); main.append(el("p", "note", "Log in to see your games and loans."), a); }
-  else if (tab === "games") drawGames(main, account);
-  else drawLoans(main, account, me && account.id === me.id);
+  if (tab !== "everyone" && !me && !whose) { const a = el("a", "btn primary", "Log in"); a.href = Accounts.page("login/", true); main.append(el("p", "note", "Log in to see your games and loans."), a); }
+  else if (!found) return;
+  else if (tab === "everyone") drawEveryone(main, me);
+  else if (tab === "games") drawGames(main, found);
+  else drawLoans(main, found, me && found.id === me.id);
 }
-Menu.show(null);   // The figures are on the page itself
-draw();
-Accounts.catchUp().then(changed => { if (changed) draw(); });
+// Ask for what the open tab shows. An answer that comes back after moving to another tab is ignored
+async function load() {
+  const asking = ++asked, me = Accounts.current();
+  if (tab !== "loans") whose = null;
+  draw(); say("");
+  if (tab !== "everyone" && !me && !whose) return;
+  try { const answer = await (tab === "everyone" ? Accounts.everyone() : Accounts.person(whose || me.id)); if (asking === asked) { found = answer; draw(); } }
+  catch (e) { if (asking === asked) say(e.message); }
+}
+if (KEEPS_ACCOUNTS) Accounts.ready.then(load); else location.replace("../");
 </script>
 </body>
 </html>

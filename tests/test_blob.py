@@ -15,7 +15,7 @@ import blob  # noqa: E402
 import handler as tracker  # noqa: E402
 import rooms  # noqa: E402
 from rooms import GameError  # noqa: E402
-from store import MemoryStore  # noqa: E402
+from store import SqliteStore  # noqa: E402
 
 
 def call(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -50,8 +50,8 @@ def table(people: int, bots: int) -> tuple[str, list[str]]:
 
 
 @pytest.fixture(autouse=True)
-def fresh_store(monkeypatch: pytest.MonkeyPatch) -> MemoryStore:
-    store = MemoryStore()
+def fresh_store(monkeypatch: pytest.MonkeyPatch) -> SqliteStore:
+    store = SqliteStore()
     monkeypatch.setattr(tracker, "STORE", store)
     monkeypatch.setattr(rooms, "AGENT_TURN_SECONDS", 0)  # See test_agent_turns.py for the wait
     return store
@@ -159,7 +159,7 @@ def test_trumps_can_leave_out_no_trumps_or_be_random() -> None:
     assert any(a == b for a, b in zip(suits, suits[1:], strict=False))
 
 
-def test_the_choices_for_a_new_game_are_checked(fresh_store: MemoryStore) -> None:
+def test_the_choices_for_a_new_game_are_checked(fresh_store: SqliteStore) -> None:
     create = {"op": "create", "kind": "blob", "name": "Ann", "bots": 2}
     usual = {"back_up": True, "random_trumps": False, "no_trumps": True, "blind": 4}
     assert fresh_store.get(ok(create)["game"]).items() >= usual.items()
@@ -380,7 +380,7 @@ def test_the_agent_never_uses_cards_it_cannot_see() -> None:
         assert judged[0] == judged[1]
 
 
-def test_every_agent_has_its_own_judgement(fresh_store: MemoryStore) -> None:
+def test_every_agent_has_its_own_judgement(fresh_store: SqliteStore) -> None:
     random.seed(2)
     game, keys = table(1, 4)
     doc = fresh_store.get(game)
@@ -431,7 +431,7 @@ def test_agents_average_about_8_blobs(players: int) -> None:
     [(1, 2, 0), (3, 0, 1), (2, 2, 2), (1, 4, 3), (4, 2, 4), (1, 6, 5), (5, 2, 6)],
 )
 def test_full_games_play_to_the_end(
-    people: int, bots: int, seed: int, fresh_store: MemoryStore
+    people: int, bots: int, seed: int, fresh_store: SqliteStore
 ) -> None:
     random.seed(seed)
     rng = random.Random(seed)
@@ -484,7 +484,7 @@ def test_full_games_play_to_the_end(
     totals = [seat["blobs"] for seat in view["seats"]]
     assert view["winners"] == [s for s, total in enumerate(totals) if total == min(totals)]
     assert len(json.dumps(doc)) < 6000, "the game document stays small"
-    record = fresh_store.records[game]
+    record = fresh_store.decisions(game)
     assert {entry["type"] for entry in record} == {"bid", "play"}
 
     for key in keys:

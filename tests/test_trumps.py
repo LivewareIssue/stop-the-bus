@@ -2,6 +2,7 @@ import json
 import os
 import random
 import sys
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tracker"))
 import handler as tracker  # noqa: E402
 import rooms  # noqa: E402
 import trumps  # noqa: E402
-from store import MemoryStore  # noqa: E402
+from store import SqliteStore  # noqa: E402
 
 
 def call(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -52,8 +53,8 @@ def seat_keys(game: str, keys: list[str]) -> dict[int, str]:
 
 
 @pytest.fixture(autouse=True)
-def fresh_store(monkeypatch: pytest.MonkeyPatch) -> MemoryStore:
-    store = MemoryStore()
+def fresh_store(monkeypatch: pytest.MonkeyPatch) -> SqliteStore:
+    store = SqliteStore()
     monkeypatch.setattr(tracker, "STORE", store)
     monkeypatch.setattr(rooms, "AGENT_TURN_SECONDS", 0)  # See test_agent_turns.py for the wait
     return store
@@ -92,7 +93,7 @@ def test_waiting_room_and_limits() -> None:
     assert call({"op": "create", "kind": "snap", "name": "Ann"})[0] == 400
 
 
-def test_first_hand_deals_seven_and_turns_up_trumps(fresh_store: MemoryStore) -> None:
+def test_first_hand_deals_seven_and_turns_up_trumps(fresh_store: SqliteStore) -> None:
     game, keys = table(3, 1)
     view = state(game, keys[0])
     doc = fresh_store.get(game)
@@ -105,7 +106,70 @@ def test_first_hand_deals_seven_and_turns_up_trumps(fresh_store: MemoryStore) ->
     assert view["seats"][view["turn"]]["kind"] == "human", "the agents play up to a person"
 
 
-def test_a_person_only_sees_their_own_hand(fresh_store: MemoryStore) -> None:
+def suits_of(hand: list[str]) -> str:
+    """The suits in a hand from left to right, checking that each is all in one place."""
+    order = "".join(dict.fromkeys(trumps.suit(card) for card in hand))
+    assert [trumps.suit(card) for card in hand] == [s for s in order for c in hand if c[-1] == s]
+    return order
+
+
+def colours_take_turns(suits: str) -> bool:
+    """Whether red and black alternate, as far as the suits allow."""
+    if set(suits) in ({"H", "D"}, {"S", "C"}):
+        return True
+    return all((a in "HD") != (b in "HD") for a, b in pairwise(suits))
+
+
+@pytest.mark.parametrize(
+    ("hand", "suits"),
+    [
+        (["7H", "4D", "JC", "AS"], "SHCD"),
+        (["7H", "QD", "JC", "AS", "2S"], "SDCH"),
+        (["KD", "AH", "QC", "3S"], "HCDS"),
+        # Three suits: the colour with two of them goes on the outside, even with lower cards
+        (["AH", "3S", "9C"], "CHS"),
+        (["AH", "3D", "KC", "2C"], "HCD"),
+        (["5S", "9C"], "CS"),
+        (["5D", "9C"], "CD"),
+        ([], ""),
+    ],
+)
+def test_hands_go_red_and_black_by_highest_card(hand: list[str], suits: str) -> None:
+    for _ in range(5):
+        random.shuffle(hand)
+        assert suits_of(trumps.sort_hand(hand)) == suits
+
+
+def test_suits_with_the_same_highest_card_go_either_way() -> None:
+    found = set()
+    for _ in range(200):
+        hand = ["AS", "AC", "AH", "KD", "2D"]
+        random.shuffle(hand)
+        found.add(suits_of(trumps.sort_hand(hand)))
+    assert found == {"SHCD", "CHSD", "HSDC", "HCDS"}
+
+
+def test_cards_in_a_suit_run_down_from_the_highest() -> None:
+    assert trumps.sort_hand(["2S", "10H", "AS", "JS", "KH"]) == ["AS", "JS", "2S", "KH", "10H"]
+
+
+def test_a_hand_stays_put_as_it_is_played() -> None:
+    hand = trumps.sort_hand(["AS", "3S", "KH", "QC", "2D"])
+    assert trumps.without(hand, "AS") == ["3S", "KH", "QC", "2D"], "spades are no longer highest"
+    # With no hearts left, the diamonds move between the two black suits
+    assert trumps.without(hand, "KH") == ["AS", "3S", "2D", "QC"]
+    for seed in range(300):
+        rng = random.Random(seed)
+        hand = trumps.sort_hand(rng.sample(trumps.full_pack(), 7))
+        while hand:
+            assert colours_take_turns(suits_of(hand)), hand
+            card = rng.choice(hand)
+            left = trumps.without(hand, card)
+            assert sorted([*left, card]) == sorted(hand)
+            hand = left
+
+
+def test_a_person_only_sees_their_own_hand(fresh_store: SqliteStore) -> None:
     game, keys = table(3, 2)
     doc = fresh_store.get(game)
 
@@ -255,7 +319,7 @@ def test_the_player_on_the_dogs_left_leads_after_the_dog_wins() -> None:
     assert doc["last_trick"]["winner"] == 1 and doc["turn"] == 2 and doc["order"] == [2, 0]
 
 
-def test_a_blind_dogs_chance_is_hidden_from_its_holder(fresh_store: MemoryStore) -> None:
+def test_a_blind_dogs_chance_is_hidden_from_its_holder(fresh_store: SqliteStore) -> None:
     game, keys = table(2, 1)
     doc = fresh_store.get(game)
     seats = seat_keys(game, keys)
@@ -274,7 +338,7 @@ def test_a_blind_dogs_chance_is_hidden_from_its_holder(fresh_store: MemoryStore)
     doc["hands"][others[0]] = ["AH", "KH", "QH", "JH", "10H"]
     doc["hands"][others[1]] = ["AD", "KD", "QD", "JD", "10D"]
     trumps.begin_trick(doc, blind_seat)
-    fresh_store.items[game] = json.dumps(doc)
+    assert fresh_store.update(doc, doc["version"])
 
     view = state(game, seats[blind_seat])
     assert view["blind"] is True and view["hand"] == [] and view["legal"] == []
@@ -300,7 +364,7 @@ def test_being_the_only_one_left_wins() -> None:
     assert doc["phase"] == "game_over" and doc["winner"] == 0 and doc["status"] == ["in", "out"]
 
 
-def play_out(game: str, keys: list[str], store: MemoryStore, rng: random.Random) -> dict[str, Any]:
+def play_out(game: str, keys: list[str], store: SqliteStore, rng: random.Random) -> dict[str, Any]:
     """Play random legal moves for every person until the game ends, checking it as it goes."""
     seats = seat_keys(game, keys)
     sizes: list[int] = []
@@ -356,7 +420,7 @@ def play_out(game: str, keys: list[str], store: MemoryStore, rng: random.Random)
     [(2, 2, 0), (1, 1, 1), (2, 0, 2), (1, 6, 3), (4, 3, 4), (7, 0, 5), (3, 1, 6), (3, 1, 7)],
 )
 def test_full_games_play_to_the_end(
-    people: int, bots: int, seed: int, fresh_store: MemoryStore
+    people: int, bots: int, seed: int, fresh_store: SqliteStore
 ) -> None:
     random.seed(seed)
     game, keys = table(people, bots)
@@ -365,7 +429,7 @@ def test_full_games_play_to_the_end(
 
     assert final["winner"] is not None and final["seats"][final["winner"]]["status"] == "in"
     assert len(final["seats"]) == people + bots
-    record = fresh_store.records.get(game, [])
+    record = fresh_store.decisions(game)
     assert record and all({"choice", "agent", "trumps", "hand_size"} <= set(e) for e in record)
     assert len(json.dumps(fresh_store.get(game))) < 6000, "the game document stays small"
 

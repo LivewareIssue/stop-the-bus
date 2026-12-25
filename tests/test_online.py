@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tracker"))
 import handler as tracker  # noqa: E402
 import online  # noqa: E402
 import rooms  # noqa: E402
-from store import DynamoStore, MemoryStore  # noqa: E402
+from store import DynamoStore, SqliteStore  # noqa: E402
 
 
 def call(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -60,8 +60,8 @@ def seat_keys(game: str, keys: list[str]) -> dict[int, str]:
 
 
 @pytest.fixture(autouse=True)
-def fresh_store(monkeypatch: pytest.MonkeyPatch) -> MemoryStore:
-    store = MemoryStore()
+def fresh_store(monkeypatch: pytest.MonkeyPatch) -> SqliteStore:
+    store = SqliteStore()
     monkeypatch.setattr(tracker, "STORE", store)
     monkeypatch.setattr(rooms, "AGENT_TURN_SECONDS", 0)  # See test_agent_turns.py for the wait
     return store
@@ -147,7 +147,7 @@ def test_agents_are_spread_between_people(people: int, bots: int, kinds: list[st
     assert view["seats"][view["current"]]["kind"] == "human", "the agents play up to a person"
 
 
-def test_a_person_only_sees_their_own_hand(fresh_store: MemoryStore) -> None:
+def test_a_person_only_sees_their_own_hand(fresh_store: SqliteStore) -> None:
     game, keys = table(3, 2)
     doc = fresh_store.get(game)
     players = doc["round"]["players"]
@@ -201,7 +201,7 @@ def test_unchanged_state_is_cheap() -> None:
 
 
 def play_out(
-    game: str, keys: list[str], store: MemoryStore, rng: random.Random, max_steps: int = 20000
+    game: str, keys: list[str], store: SqliteStore, rng: random.Random, max_steps: int = 20000
 ) -> dict[str, Any]:
     """Play random legal moves for every person until the game ends, checking it as it goes."""
     seats = seat_keys(game, keys)
@@ -251,7 +251,7 @@ def play_out(
     [(2, 2, 0), (2, 2, 1), (1, 1, 2), (1, 5, 3), (3, 0, 4), (2, 0, 5), (5, 3, 6), (8, 0, 7)],
 )
 def test_full_games_play_to_the_end(
-    people: int, bots: int, seed: int, fresh_store: MemoryStore
+    people: int, bots: int, seed: int, fresh_store: SqliteStore
 ) -> None:
     random.seed(seed)
     rng = random.Random(seed)
@@ -267,7 +267,7 @@ def test_full_games_play_to_the_end(
     assert final["winner"] == (alive[0] if len(alive) == 1 else None)
 
     doc = fresh_store.get(game)
-    record = fresh_store.records[game]
+    record = fresh_store.decisions(game)
     assert record, "people's decisions are recorded beside the agent's"
     assert len(record) == doc["decisions"] and doc["record"] == []
     assert {entry["phase"] for entry in record} <= {"draw", "discard", "stop"}
@@ -282,7 +282,7 @@ def test_full_games_play_to_the_end(
     assert again["round_number"] == 1 and again["phase"] in ("draw", "discard")
 
 
-def test_showdown_reveals_hands_and_lives(fresh_store: MemoryStore) -> None:
+def test_showdown_reveals_hands_and_lives(fresh_store: SqliteStore) -> None:
     random.seed(3)
     rng = random.Random(3)
     game, keys = table(2, 2)
@@ -318,14 +318,16 @@ def test_showdown_reveals_hands_and_lives(fresh_store: MemoryStore) -> None:
 
 
 def test_two_people_joining_at_once_both_get_in(
-    fresh_store: MemoryStore, monkeypatch: pytest.MonkeyPatch
+    fresh_store: SqliteStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     created = ok({"op": "create", "name": "Ann", "lives": 3, "bots": 0})
     game, code = created["game"], created["view"]["join"]
     real_update = fresh_store.update
     raced: list[bool] = []
 
-    def update_after_someone_else(doc: dict[str, Any], expected: int) -> bool:
+    def update_after_someone_else(
+        doc: dict[str, Any], expected: int, entries: list[dict[str, Any]]
+    ) -> bool:
         if not raced:
             # Someone else's join lands between this request's read and its save
             raced.append(True)
@@ -340,7 +342,7 @@ def test_two_people_joining_at_once_both_get_in(
     assert bob["view"]["you"] == 2 and state(game, bob["key"])["you"] == 2
 
 
-def test_games_saved_by_the_first_version_carry_on(fresh_store: MemoryStore) -> None:
+def test_games_saved_by_the_first_version_carry_on(fresh_store: SqliteStore) -> None:
     game, keys = table(2, 2)
     seats = seat_keys(game, keys)
     for _ in range(3):  # play a little, so there are moves to carry over
@@ -376,7 +378,7 @@ def test_games_saved_by_the_first_version_carry_on(fresh_store: MemoryStore) -> 
     doc["log"] = old_log
     for field in ("people", "bots", "join", "moves", "stopper"):
         del doc[field]
-    fresh_store.items[game] = json.dumps(doc)
+    assert fresh_store.update(doc, doc["version"])
 
     assert {key: state(game, key) for key in keys} == expected
     # ...and the upgraded game can be played on and saved
@@ -388,7 +390,7 @@ def test_games_saved_by_the_first_version_carry_on(fresh_store: MemoryStore) -> 
         assert "people" in fresh_store.get(game) and "log" not in fresh_store.get(game)
 
 
-def test_a_game_saved_before_the_site_had_other_games_plays_on(fresh_store: MemoryStore) -> None:
+def test_a_game_saved_before_the_site_had_other_games_plays_on(fresh_store: SqliteStore) -> None:
     """The fixture is a game in mid-round, saved by the version that only knew Stop the Bus,
     with what each player was shown at the time."""
     fixture = json.loads(
@@ -396,13 +398,13 @@ def test_a_game_saved_before_the_site_had_other_games_plays_on(fresh_store: Memo
     )
     saved, keys = fixture["game"], fixture["keys"]
     assert "kind" not in saved
-    fresh_store.items[saved["id"]] = json.dumps(saved)
+    fresh_store.create(saved)
 
     for key in keys:
         view = state(saved["id"], key)
         assert view.pop("kind") == "stopbus"
         assert view == fixture["views"][key]
-    assert json.loads(fresh_store.items[saved["id"]]) == saved, "looking does not change it"
+    assert fresh_store.get(saved["id"]) == saved, "looking does not change it"
 
     seats = seat_keys(saved["id"], keys)
     view = state(saved["id"], keys[0])

@@ -139,7 +139,6 @@ function renderShowdown(main, actions) {
 startRoom({
   kind: "stopbus",
   name: "Stop the Bus",
-  blurb: "Three cards each: build the best flush or a prile, and stop the bus when you think you are ahead. The agents follow the house rules.",
   settings: [{ id: "lives", label: "Starting lives", min: 1, max: 9, value: 5 }],
   maxPlayers: 8,
   waiting: v => v.phase === "round_over" || v.phase === "game_over" || v.current !== v.you,

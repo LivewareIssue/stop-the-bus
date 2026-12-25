@@ -44,6 +44,7 @@ from trumps import (
     strength,
     suit,
     winning_play,
+    without,
 )
 
 KIND: str = "blob"
@@ -196,7 +197,7 @@ def make_bid(doc: Doc, seat: int, bid: int) -> None:
 
 
 def play_card(doc: Doc, seat: int, card: str) -> None:
-    doc["hands"][seat].remove(card)
+    doc["hands"][seat] = without(doc["hands"][seat], card)
     doc["trick"].append({"seat": seat, "card": card})
     doc["played"].append(card)
     if next_to_play(doc):

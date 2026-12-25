@@ -10,12 +10,13 @@ import pytest
 os.environ["TRACKER_TOKEN"] = "test-token"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tracker"))
 
+import accounts  # noqa: E402
 import blob  # noqa: E402
 import handler as tracker  # noqa: E402
 import money  # noqa: E402
 import rooms  # noqa: E402
 import trumps  # noqa: E402
-from store import MemoryStore  # noqa: E402
+from store import SqliteStore  # noqa: E402
 
 KINDS: tuple[str, ...] = ("stopbus", "trumps", "sevens", "blob")
 DAY: int = 24 * 60 * 60
@@ -30,8 +31,16 @@ class Clock:
 
 
 @pytest.fixture(autouse=True)
-def store(monkeypatch: pytest.MonkeyPatch) -> MemoryStore:
-    fresh = MemoryStore()
+def store(monkeypatch: pytest.MonkeyPatch) -> SqliteStore:
+    fresh = SqliteStore()
+    for index in range(8):
+        about = {"who": account(index), "at": 0}
+        fresh.record(
+            [
+                about | {"t": "account", "name": f"P{index}"},
+                about | {"t": "loan", "amount": accounts.LOAN, "why": "start"},
+            ]
+        )
     monkeypatch.setattr(tracker, "STORE", fresh)
     monkeypatch.setattr(rooms, "AGENT_TURN_SECONDS", 0)  # See test_agent_turns.py for the wait
     return fresh
@@ -74,6 +83,12 @@ def table(kind: str, people: int, bots: int, **settings: Any) -> tuple[str, list
         keys.append(ok(join | {"name": f"P{index}", "account": account(index)})["key"])
     ok({"op": "start", "game": game, "key": keys[0]})
     return game, keys
+
+
+def check_accounts(store: SqliteStore) -> None:
+    """Everyone's balance is what the history says, and nobody is below zero."""
+    assert accounts.problems(store) == []
+    assert all(person["balance"] >= 0 for person in store.everyone())
 
 
 def any_move(view: dict[str, Any], rng: random.Random) -> dict[str, Any]:
@@ -133,7 +148,7 @@ def play(game: str, keys: list[str], rng: random.Random) -> list[dict[str, Any]]
 @pytest.mark.parametrize(("people", "bots"), [(3, 0), (2, 2), (1, 3)])
 @pytest.mark.parametrize("kind", KINDS)
 def test_every_penny_paid_is_paid_out(
-    kind: str, people: int, bots: int, agents_pay: bool, store: MemoryStore
+    kind: str, people: int, bots: int, agents_pay: bool, store: SqliteStore
 ) -> None:
     rng = random.Random(f"{kind}{people}{bots}{agents_pay}")
     random.seed(rng.random())
@@ -141,7 +156,13 @@ def test_every_penny_paid_is_paid_out(
         game, keys = table(kind, people, bots, agents_pay=agents_pay)
         answers = play(game, keys, rng)
         results = [answer["money"]["past"][-1] for answer in answers]
-        doc = json.loads(store.items[game])
+        doc = store.get(game)
+        assert doc is not None
+        check_accounts(store)
+        for index, result in enumerate(results):
+            played = accounts.rebuild(store.history(account(index)))[account(index)]["games"][-1]
+            assert played["ended"] and played["id"] == game
+            assert (played["cost"], played["won"]) == (money.total(result["paid"]), result["won"])
 
         put_in = [money.total(result["paid"]) for result in results]
         taken = [result["won"] for result in results]
@@ -163,21 +184,23 @@ def test_every_penny_paid_is_paid_out(
 
 
 def test_what_each_game_costs() -> None:
-    doc: dict[str, Any] = {"kind": "sevens", "knocks": [0, 3]}
+    usual = {kind: {"money": {"prices": prices}} for kind, prices in money.PRICES.items()}
+    doc: dict[str, Any] = {"kind": "sevens", "knocks": [0, 3]} | usual["sevens"]
     assert money.costs(doc, 0) == [("start", 1, 10)]
     assert money.costs(doc, 1) == [("start", 1, 10), ("knock", 3, 15)]
 
-    doc = {"kind": "stopbus", "starting_lives": 5}
+    doc = {"kind": "stopbus", "starting_lives": 5} | usual["stopbus"]
     assert money.costs(doc, 0) == [("life", 5, 100)]
 
     rounds = [{"bids": [2, 0], "won": [0, 0]}, {"bids": [1, 3], "won": [1, 0]}]
-    doc = {"kind": "blob", "rounds": rounds, "seats": [{}, {}]}
+    doc = {"kind": "blob", "rounds": rounds, "seats": [{}, {}]} | usual["blob"]
     assert money.costs(doc, 0) == [("start", 1, 20), ("blob", 2, 10)]
     assert money.costs(doc, 1) == [("start", 1, 20), ("blob", 3, 15)]
 
 
 def test_trumps_is_free_on_a_dogs_chance() -> None:
     doc = trumps.new_game({"name": "P0", "bots": 0})
+    money.set_up(doc, {"money": True})
     doc["seats"] = [{"name": f"P{seat}", "kind": "human"} for seat in range(4)]
     doc["hands_in"] = [1, 1, 1, 1]
     doc["status"] = [trumps.IN, trumps.DOG, trumps.BLIND, trumps.OUT]
@@ -208,6 +231,7 @@ def finished(kind: str, kinds: list[str], agents: bool, **result: Any) -> dict[s
     seats = [{"name": f"S{seat}", "kind": kind} for seat, kind in enumerate(kinds)]
     people = [{"seat": seat} for seat, kind in enumerate(kinds) if kind == "human"]
     book = {"agents": agents, "past": [], "moved": 0, "closed": False}
+    book["prices"] = money.PRICES[kind]
     ended = {"phase": "game_over", "games_played": 1, "money": book}
     return {"kind": kind, "seats": seats, "people": people} | ended | result
 
@@ -262,7 +286,7 @@ def test_games_without_money_say_nothing_about_it() -> None:
 
 def test_a_game_for_money_needs_accounts() -> None:
     new = {"op": "create", "kind": "sevens", "name": "Ann", "bots": 0, "money": True}
-    for bad in (None, "", "short", "x" * 41, "<script>alert(1)", 12345678):
+    for bad in (None, "", "short", "account-99", "<script>alert(1)", 12345678):
         status, answer = call(new | {"account": bad})
         assert status == 400 and "log in" in answer["error"]
     for bad_choice in ({"money": "yes"}, {"agents_pay": 1}):
@@ -276,10 +300,44 @@ def test_a_game_for_money_needs_accounts() -> None:
     joined = ok(join | {"account": account(1)})
     assert joined["money"]["account"] == account(1)
     assert account(0) not in json.dumps(joined)
+    # Whatever the phone says, they play under the account's own name
+    assert joined["view"]["people"] == ["P0", "P1"]
+
+
+def test_the_host_chooses_the_prices() -> None:
+    game, keys = table("sevens", 2, 0, prices={"start": 25, "knock": 100})
+    book = ok({"op": "state", "game": game, "key": keys[1]})["money"]
+    assert book["prices"] == {"start": 25, "knock": 100} and book["pot"] == 50
+    game, keys = table("stopbus", 2, 0, lives=3, prices={"life": 5})
+    assert ok({"op": "state", "game": game, "key": keys[0]})["money"]["pot"] == 30
+    game, keys = table("blob", 3, 0, prices={"blob": 15})
+    book = ok({"op": "state", "game": game, "key": keys[0]})["money"]
+    assert book["prices"] == {"start": 20, "blob": 15}
+
+    new = {"op": "create", "kind": "sevens", "bots": 2, "money": True, "account": account(0)}
+    for bad in ({"life": 5}, {"knock": 0}, {"knock": 7}, {"knock": 105}, {"knock": "5"}, [5]):
+        assert call(new | {"prices": bad})[0] == 400, bad
+    assert call(new | {"prices": {"knock": True}})[0] == 400
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_the_host_can_end_a_game_and_everyone_gets_their_money_back(kind: str) -> None:
+def test_the_new_game_screen_offers_the_same_prices(kind: str) -> None:
+    import re
+
+    script = Path(tracker.__file__).with_name("room.js").read_text(encoding="utf-8")
+    offered = re.search(rf"^  {kind}: \[(\[\".*)\],$", script, re.MULTILINE)
+    assert offered is not None
+    prices = re.findall(r'\["(\w+)", "[^"]+", (\d+)\]', offered[1])
+    assert {what: int(price) for what, price in prices} == money.PRICES[kind]
+    step = re.search(r"PRICE_STEP = (\d+), HIGHEST_PRICE = (\d+)", script)
+    assert step is not None
+    assert [int(n) for n in step.groups()] == [money.PRICE_STEP, money.HIGHEST_PRICE]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_host_can_end_a_game_and_everyone_gets_their_money_back(
+    kind: str, store: SqliteStore
+) -> None:
     game, keys = table(kind, 3, 1)
     paid = [ok({"op": "state", "game": game, "key": key})["money"]["paid"] for key in keys]
     status, answer = call({"op": "end", "game": game, "key": keys[1]})
@@ -294,6 +352,8 @@ def test_the_host_can_end_a_game_and_everyone_gets_their_money_back(kind: str) -
         [result] = after["money"]["past"]
         assert result["refunded"] and result["paid"] == was
         assert result["won"] == money.total(was)
+        assert after["money"]["you"]["balance"] == accounts.LOAN
+    check_accounts(store)
 
     # Nothing else can happen in it. Whoever tries is shown that it has ended
     version = ok({"op": "state", "game": game, "key": keys[0]})["view"]["version"]

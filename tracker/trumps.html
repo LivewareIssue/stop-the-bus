@@ -158,7 +158,6 @@ function renderResult(main, actions) {
 startRoom({
   kind: "trumps",
   name: "Trumps",
-  blurb: "Knockout whist: seven cards each, then one fewer every hand. Take no trick and you are out, unless you still have a dog’s chance.",
   settings: [],
   maxPlayers: 7,
   waiting: v => v.phase === "hand_over" || v.phase === "game_over" || v.turn !== v.you,

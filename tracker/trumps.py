@@ -21,6 +21,8 @@ game is one JSON document that is loaded, changed by one action, and saved.
 """
 
 import random
+from collections.abc import Callable
+from itertools import zip_longest
 from typing import Any
 
 import rooms
@@ -38,6 +40,7 @@ MAX_RECORDED_DECISIONS: int = 600
 MAX_STEPS_PER_REQUEST: int = 2000
 
 SUIT_LETTERS: str = "SHDC"
+RED: str = "HD"
 RANK_ORDER: tuple[str, ...] = ("2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A")
 STRENGTH: dict[str, int] = {rank: value for value, rank in enumerate(RANK_ORDER, start=2)}
 
@@ -57,8 +60,38 @@ def full_pack() -> list[str]:
     return [rank + letter for letter in SUIT_LETTERS for rank in RANK_ORDER]
 
 
+def red_and_black(suits: list[str]) -> list[str]:
+    """Take suits of each colour in turn, so that no two of the same colour are together if that
+    can be helped. Otherwise they stay in the order given."""
+    first: list[str] = [letter for letter in suits if (letter in RED) == (suits[0] in RED)]
+    second: list[str] = [letter for letter in suits if letter not in first]
+    if len(second) > len(first):
+        first, second = second, first
+    return [letter for pair in zip_longest(first, second) for letter in pair if letter]
+
+
+def suit_order(hand: list[str], rank: Callable[[str], int]) -> list[str]:
+    """The suits in a hand, red and black in turn. Each colour starts with whichever suit has the
+    higher top card, and the hand starts with the colour that has the highest of all, unless there
+    are more suits of the other. Suits that tie stay in the order they were dealt, so either can
+    come first."""
+    highest: dict[str, int] = {}
+    for card in hand:
+        highest[suit(card)] = max(rank(card), highest.get(suit(card), 0))
+    return red_and_black(sorted(highest, key=lambda letter: -highest[letter]))
+
+
 def sort_hand(hand: list[str]) -> list[str]:
-    return sorted(hand, key=lambda card: (SUIT_LETTERS.index(suit(card)), -strength(card)))
+    suits: list[str] = suit_order(hand, strength)
+    return sorted(hand, key=lambda card: (suits.index(suit(card)), -strength(card)))
+
+
+def without(hand: list[str], card: str) -> list[str]:
+    """A hand after playing a card. The suits stay where they are, unless running out of one has
+    left two of the same colour together."""
+    left: list[str] = [other for other in hand if other != card]
+    suits: list[str] = red_and_black(list(dict.fromkeys(suit(other) for other in left)))
+    return sorted(left, key=lambda other: suits.index(suit(other)))
 
 
 # --- starting ---
@@ -229,7 +262,7 @@ def step(doc: Doc) -> None:
 
 
 def play_card(doc: Doc, seat: int, card: str) -> None:
-    doc["hands"][seat].remove(card)
+    doc["hands"][seat] = without(doc["hands"][seat], card)
     doc["trick"].append({"seat": seat, "card": card})
     step(doc)
 

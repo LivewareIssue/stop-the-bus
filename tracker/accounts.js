@@ -1,157 +1,94 @@
 "use strict";
-// People's accounts: who is playing on this phone, their avatar, and their pretend money.
+// People's accounts: who is playing on this phone, their avatar, and their money.
 //
-// For now all of it is kept in this browser. TODO.md says what has to change to keep it in a
-// database instead. What is kept is a history: one list of everything that has happened, which is
-// only ever added to. Balances, loans and results are worked out from it each time.
-//   { t: "account", who, name, at }                    somebody created an account
-//   { t: "name", who, name, at }                       they changed their name
-//   { t: "look", who, look, at }                       they changed their avatar
-//   { t: "loan", who, amount, why, kind, at }          the bank lent them money, to "start" or for "more"
-//   { t: "repay", who, amount, at }                    they paid some back
-//   { t: "paid", who, game, n, kind, what, count, amount, at }    a game cost them something
-//   { t: "ended", who, game, n, kind, won, pot, refunded, at }    a game ended
-// `who` is the account's id. A game is its id and `n`, which counts the games played in one room.
-// Amounts are whole pennies.
+// The server keeps the accounts, and accounts.py describes them. This phone only remembers which
+// one is logged in, along with a copy of its name, avatar and balance, so that pages can show them
+// straight away. Anything that changes an account is sent to the server.
 const Money = {
   full: pennies => (pennies < 0 ? "−" : "") + "£" + (Math.abs(pennies) / 100).toFixed(2),
   brief: pennies => Math.abs(pennies) < 100 ? (pennies < 0 ? "−" : "") + Math.abs(pennies) + "p" : Money.full(pennies),
   change: pennies => (pennies > 0 ? "+" : "") + Money.brief(pennies),
 };
 
+const KEEPS_ACCOUNTS = true;   // The server says false here if it has nowhere to keep them
+
 const Accounts = (() => {
-const HISTORY = "stb-history", CURRENT = "stb-account", ANONYMOUS = "anonymous";
-const LOAN = 500, MAX_NAME = 14;
+const CURRENT = "stb-account", COPY = "stb-me", OLD_HISTORY = "stb-history", ANONYMOUS = "anonymous";
+const MAX_NAME = 14;
 const GAMES = { stopbus: ["Stop the Bus", "play/"], trumps: ["Trumps", "trumps/"], sevens: ["Sevens", "sevens/"], blob: ["Blob", "blob/"] };   // Names and pages
 const SITE = new URL("../", document.currentScript.src);   // The front page, wherever this page is
+let onChange = () => {};
 
-/* ---------- the history: the part a database would replace ---------- */
-let readFrom = null, history = [];
-function read() {
-  let saved = null;
-  try { saved = localStorage.getItem(HISTORY); } catch (e) { /* storage unavailable */ }
-  if (saved !== readFrom) {
-    try { history = JSON.parse(saved || "[]"); } catch (e) { history = []; }
-    readFrom = saved;
-  }
-  return history;
+/* ---------- talking to the server ---------- */
+// Throws what the server said if there is a problem, with `refused` set if it got that far
+async function post(path, body) {
+  let response;
+  try { response = await fetch(new URL(path, SITE), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); }
+  catch (e) { throw new Error("No connection. Check your signal and try again."); }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(data.error || "The server could not do that (" + response.status + ")."), { refused: response.status === 400 });
+  return data;
 }
-function add(entries) {
-  try { localStorage.setItem(HISTORY, JSON.stringify(read().concat(entries))); }
-  catch (e) { throw new Error("This browser wouldn’t save it. Private browsing can cause that."); }
-}
-
-/* ---------- working out where everyone stands ---------- */
-function apply(accounts, entry) {
-  if (entry.t === "account") {
-    accounts.set(entry.who, { id: entry.who, name: entry.name, look: null, balance: 0, owed: 0, overall: 0, loans: [], games: [] });
-    return;
-  }
-  const account = accounts.get(entry.who);
-  if (!account) return;
-  if (entry.t === "name") account.name = entry.name;
-  else if (entry.t === "look") account.look = entry.look;
-  else if (entry.t === "loan" || entry.t === "repay") {
-    const amount = entry.t === "loan" ? entry.amount : -entry.amount;
-    account.balance += amount; account.owed += amount;
-    account.loans.push({ why: entry.t === "loan" ? entry.why : "repay", kind: entry.kind, amount, owed: account.owed, at: entry.at });
-  } else {
-    let game = account.games.find(g => g.id === entry.game && g.n === entry.n);
-    if (!game) { game = { id: entry.game, n: entry.n, kind: entry.kind, paid: {}, cost: 0, won: 0, pot: 0, ended: false, refunded: false, at: entry.at }; account.games.push(game); }
-    if (entry.t === "paid") {
-      const had = game.paid[entry.what] || { count: 0, amount: 0 };
-      game.paid[entry.what] = { count: had.count + entry.count, amount: had.amount + entry.amount };
-      game.cost += entry.amount; account.balance -= entry.amount;
-    } else {
-      Object.assign(game, { won: entry.won, pot: entry.pot, refunded: entry.refunded, ended: true, at: entry.at });
-      account.balance += entry.won;
-    }
-  }
-  account.overall = account.balance - account.owed;
-}
-function everyone() {
-  const accounts = new Map();
-  for (const entry of read()) apply(accounts, entry);
-  return accounts;
-}
-function all() { return [...everyone().values()].sort((a, b) => a.name.localeCompare(b.name)); }
-function get(id) { return everyone().get(id) || null; }
+function ask(op, body) { return post("api/account", { op, me: chosen(), ...body }); }
 
 /* ---------- who is playing ---------- */
-function chosen() { try { return localStorage.getItem(CURRENT); } catch (e) { return null; } }
-function use(id) {
+function recall(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+function chosen() { return KEEPS_ACCOUNTS ? recall(CURRENT) : ANONYMOUS; }
+// The account logged in on this phone, as it was when last heard of, or null. Nobody has chosen yet
+// if isAnonymous() is false too
+function current() {
+  try { const copy = JSON.parse(recall(COPY)); return copy && copy.id === chosen() ? copy : null; } catch (e) { return null; }
+}
+function isAnonymous() { return chosen() === ANONYMOUS; }
+function remember(id) {
   try { localStorage.setItem(CURRENT, id); } catch (e) { throw new Error("This browser wouldn’t remember you. Private browsing can cause that."); }
 }
-// The account logged in on this phone, or null. Nobody has chosen yet if isAnonymous() is false too
-function current() { return get(chosen()); }
-function isAnonymous() { return chosen() === ANONYMOUS; }
-
-function logOut() { try { localStorage.removeItem(CURRENT); } catch (e) { /* it never remembered anyone */ } }
-
-// The name as it will be kept. Nobody but `who` may have it already
-function tidyName(name, who) {
-  const tidy = name.trim().replace(/\s+/g, " ").slice(0, MAX_NAME);
-  if (!tidy) throw new Error("Type a name first.");
-  if (all().some(a => a.id !== who && a.name.toLowerCase() === tidy.toLowerCase())) throw new Error("There is already an account called " + tidy + ".");
-  return tidy;
+function use(person) { remember(person.id); keep(person); }
+function logOut() {
+  try { localStorage.removeItem(CURRENT); localStorage.removeItem(COPY); } catch (e) { /* it never remembered anyone */ }
 }
-function create(name) {
-  const tidy = tidyName(name), who = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, "0")).join(""), at = Date.now();
-  add([{ t: "account", who, name: tidy, at }, { t: "look", who, look: Avatar.random(), at }, { t: "loan", who, amount: LOAN, why: "start", at }]);
-  use(who);
+// Take note of what the server says about somebody, if they are who is logged in here
+function keep(person) {
+  if (!person || person.id !== chosen()) return;
+  const { id, name, look, balance, owed, overall } = person, copy = JSON.stringify({ id, name, look, balance, owed, overall });
+  if (copy === recall(COPY)) return;
+  try { localStorage.setItem(COPY, copy); } catch (e) { /* asked for again next time */ }
+  onChange();
 }
-function rename(who, name) {
-  const tidy = tidyName(name, who);
-  if (tidy !== get(who).name) add([{ t: "name", who, name: tidy, at: Date.now() }]);
-}
-function setLook(who, look) { add([{ t: "look", who, look: Avatar.clean(look), at: Date.now() }]); }
-function repay(who, amount) {
-  const account = get(who);
-  if (!(amount > 0) || amount > Math.min(account.balance, account.owed)) throw new Error("You can’t repay that much.");
-  add([{ t: "repay", who, amount, at: Date.now() }]);
+async function refresh() {
+  if (!chosen() || isAnonymous()) return;
+  try { keep((await ask("standing")).person); }
+  catch (e) { if (!e.refused) throw e; logOut(); onChange(); }   // There is no such account
 }
 
-/* ---------- games ---------- */
-// Add whatever is new in what the server says a seat has paid and won. Doing it twice adds nothing.
-// If a cost would take the account below zero, the bank lends it another £5 first
-function recordGame(id, kind, money) {
-  const account = money && get(money.account);
-  if (!account) return;   // Not a game for money, or the account is on another phone
-  const entries = [], at = Date.now(), rounds = money.past.map(result => ({ n: result.game, paid: result.paid, result }));
-  if (money.game) rounds.push({ n: money.game, paid: money.paid });
-  let balance = account.balance;
-  for (const { n, paid, result } of rounds) {
-    const known = account.games.find(g => g.id === id && g.n === n);
-    if (known && known.ended) continue;
-    for (const [what, count, amount] of paid) {
-      const before = known && known.paid[what] || { count: 0, amount: 0 }, due = amount - before.amount;
-      if (due <= 0) continue;
-      for (; balance < due; balance += LOAN) entries.push({ t: "loan", who: account.id, amount: LOAN, why: "more", kind, at });
-      entries.push({ t: "paid", who: account.id, game: id, n, kind, what, count: count - before.count, amount: due, at });
-      balance -= due;
-    }
-    if (result) {
-      entries.push({ t: "ended", who: account.id, game: id, n, kind, won: result.won, pot: result.pot, refunded: result.refunded, at: result.at * 1000 });
-      balance += result.won;
-    }
+/* ---------- reading and changing accounts ---------- */
+// Everybody's name, avatar and balance, and anything the daily check found wrong
+function everyone() { return ask("everyone").then(found => { found.people.forEach(keep); return found; }); }
+// One account with its loans, and its games too if it is the one logged in
+function person(who) { return ask("person", { who }).then(found => { keep(found.person); return found.person; }); }
+async function create(name) { use((await ask("create", { name, look: Avatar.random() })).person); }
+async function change(op, body) { keep((await ask(op, body)).person); }
+
+// Accounts were kept in the browser before the server had a database. Send it any that are still
+// here, and put what was sent aside
+async function copyOldAccounts() {
+  const saved = KEEPS_ACCOUNTS && recall(OLD_HISTORY);
+  if (!saved) return;
+  let history = [], news = "";
+  try { history = JSON.parse(saved); } catch (e) { /* nothing that can be sent */ }
+  try {
+    if (history.length) for (const { was, now } of (await ask("copy", { history })).renamed) news += "There was already an account called " + was + ", so the one from this phone is now " + now + ". ";
+  } catch (e) {
+    if (!e.refused) throw e;
+    news = "The accounts on this phone couldn’t be copied to the server: " + e.message;
   }
-  if (entries.length) add(entries);
+  try { localStorage.removeItem(OLD_HISTORY); localStorage.setItem(OLD_HISTORY + "-copied", saved); } catch (e) { /* no room to keep it twice */ }
+  if (news) alert(news.trim());
 }
-
-// A game can end while this phone is looking elsewhere, so ask after the ones still going. A game
-// the server no longer has gives the money back. Leaves out `open`, the game on screen
-async function catchUp(open) {
-  const before = read().length;
-  for (const account of all()) for (const game of account.games.filter(g => !g.ended && g.id !== open)) {
-    let key = null;
-    try { key = localStorage.getItem("stb-key-" + game.id); } catch (e) { /* storage unavailable */ }
-    try { recordGame(game.id, game.kind, (await askAfter(game.id, key)).money); }
-    catch (e) {   // With no connection, it asks again next time
-      if (/does not exist/.test(e.message)) add([{ t: "ended", who: account.id, game: game.id, n: game.n, kind: game.kind, won: game.cost, pot: 0, refunded: true, at: Date.now() }]);
-    }
-  }
-  return read().length !== before;
-}
+// Done once the server has been asked. `ready` is sooner if this phone already knows who is playing
+const loaded = copyOldAccounts().then(refresh);
+const ready = current() ? Promise.resolve() : loaded.catch(() => {});
+loaded.catch(() => {});   // A page that needs the server says so itself
 
 /* ---------- the games this phone has a place in, whoever is logged in ---------- */
 // Newest first. Older Stop the Bus games only left their key
@@ -173,12 +110,7 @@ function forgetGame(id) {
   } catch (e) { /* not essential */ }
 }
 // The server's answer about a game, or to doing `op` in it. Throws what it said if there is a problem
-async function askAfter(id, key, op) {
-  const response = await fetch(new URL("api/game", SITE), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: op || "state", game: id, key }) });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error);
-  return data;
-}
+function askAfter(id, key, op) { return post("api/game", { op: op || "state", game: id, key }); }
 // The latest one that is still going, or null
 async function currentGame() {
   for (const game of phoneGames()) {
@@ -214,5 +146,10 @@ function wayBack() {
   try { const url = new URL(asked, location.href); return url.href.startsWith(SITE.href) ? url.href : null; } catch (e) { return null; }
 }
 
-return { GAMES, LOAN, MAX_NAME, all, get, current, isAnonymous, use, playAnonymously: () => use(ANONYMOUS), logOut, create, rename, setLook, repay, recordGame, catchUp, phoneGames, forgetGame, askAfter, currentGame, gamePage, day, dayName, page, wayBack };
+return {
+  GAMES, MAX_NAME, ready, loaded, listen(listener) { onChange = listener; },
+  current, isAnonymous, use, playAnonymously: () => remember(ANONYMOUS), logOut, keep, refresh,
+  everyone, person, create, rename: name => change("rename", { name }), setLook: look => change("look", { look: Avatar.clean(look) }), repay: amount => change("repay", { amount }),
+  phoneGames, forgetGame, askAfter, currentGame, gamePage, day, dayName, page, wayBack,
+};
 })();

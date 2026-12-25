@@ -62,7 +62,7 @@ def test_the_package_holds_everything_the_site_loads(tmp_path: Path) -> None:
     with zipfile.ZipFile(build.build(tmp_path / "site.zip")) as package:
         packed = set(package.namelist())
     here = Path(build.__file__).parent
-    only_for_developers = {"README.md", "build.py", "local.py"}
+    only_for_developers = {"README.md", "build.py", "local.py", "upkeep.py"}
     assert {f.name for f in here.iterdir() if f.is_file()} - only_for_developers <= packed
 
 
