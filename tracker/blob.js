@@ -10,12 +10,12 @@ const BLOB_SETTINGS = [
   { id: "back_up", label: "Hands", value: true, options: [["7-1-7", true], ["7-1", false]] },
   { id: "random_trumps", label: "Trumps", value: false, options: [["In order", false], ["Random", true]] },
   { id: "no_trumps", label: "No trumps hands", value: true, options: [["Off", false], ["On", true]] },
-  { id: "blind", label: "Blind on", value: [4], options: [["3 cards", 3], ["4 cards", 4]] },
+  { id: "blind", label: "Blind on", value: 4, options: [["3", 3], ["4", 4]] },
 ];
 
-// `rules` is anything with the game's hand_sizes and which of them are blind
+// `rules` is anything with the game's hand_sizes and which of them is blind
 function handTitle(index, rules) {
-  const size = rules.hand_sizes[index], special = size === 1 ? ", on your head" : rules.blind.includes(size) ? ", blind" : "";
+  const size = rules.hand_sizes[index], special = size === 1 ? ", on your head" : size === rules.blind ? ", blind" : "";
   return "Hand " + (index + 1) + " of " + rules.hand_sizes.length + ": " + cards(size) + special;
 }
 function blobsText(n) { return n === 0 ? "no blobs" : n + (n === 1 ? " blob" : " blobs"); }

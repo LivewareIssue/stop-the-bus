@@ -44,7 +44,11 @@ function load() {
   fresh.trumps = trumpsFor(fresh.settings);
   try {
     const saved = JSON.parse(recall(SAVED));
-    if (saved && saved.names.length >= FEWEST && Array.isArray(saved.entries)) return Object.assign(fresh, saved);
+    if (saved && saved.names.length >= FEWEST && Array.isArray(saved.entries)) {
+      const { blind } = saved.settings || {};   // Used to be a list, when it could be both hands or neither
+      if (Array.isArray(blind)) saved.settings.blind = blind.length === 1 ? blind[0] : 4;
+      return Object.assign(fresh, saved);
+    }
   } catch (e) { /* start afresh */ }
   return fresh;
 }
@@ -137,7 +141,7 @@ function renderEntry(actions, hand) {
   if (hand.entered < n) {
     const left = hand.cards - sum(hand.bids), blocked = player === hand.dealer && left >= 0 ? left : null;
     actions.append(el("h2", null, "What does " + name + " bid?"), numberKeys(hand.cards, blocked, enter));
-    const special = game.settings.blind.includes(hand.cards) ? "Blind: bid before looking at your cards." : hand.cards === 1 ? "On your head: look at everyone’s card but your own." : "";
+    const special = hand.cards === game.settings.blind ? "Blind: bid before looking at your cards." : hand.cards === 1 ? "On your head: look at everyone’s card but your own." : "";
     const rule = blocked === null ? "" : name + " dealt, so cannot bid " + blocked + " and make the bids add up.";
     if (rule || special) actions.append(el("p", "note", rule || special));
   } else {

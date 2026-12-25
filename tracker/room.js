@@ -7,8 +7,7 @@
 //   name        its title
 //   blurb       a sentence for the "new game" screen
 //   settings    choices for a new game: a number is { id, label, value, min, max }, and a pick
-//               from a few is { id, label, value, options: [[text, value], ...] }. If the value
-//               is a list, any number of the options can be on
+//               from a few is { id, label, value, options: [[text, value], ...] }
 //   minPlayers  the fewest players the game takes, if that is more than 2
 //   maxPlayers  the most players the game takes
 //   waiting     view => true while nothing can happen until someone else acts
@@ -91,13 +90,6 @@ function optionButtons(label, options, value, onChange) {
   return group;
 }
 function settingRow(setting, value, onChange) {
-  if (Array.isArray(value)) {   // Any number of the options, so each one is turned on or off in a row of its own
-    const rows = document.createDocumentFragment(), all = setting.options.map(o => o[1]);
-    for (const [text, option] of setting.options) {
-      rows.append(settingRow({ label: setting.label + " " + text, options: ON_OFF }, value.includes(option), on => onChange(all.filter(o => o === option ? on : value.includes(o)))));
-    }
-    return rows;
-  }
   const row = el("div", "field");
   row.append(el("label", null, setting.label), setting.options ? optionButtons(setting.label, setting.options, value, onChange) : stepper(value, setting.min, setting.max, onChange));
   return row;

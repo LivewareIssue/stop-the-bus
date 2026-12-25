@@ -13,8 +13,8 @@ House rules in force, with the choices that whoever creates the game can make:
   make the bids add up to the number of tricks. The deal moves one place clockwise every hand.
 - Winning exactly what you bid costs nothing. Otherwise you get a blob for every trick you were
   out by, over or under. The fewest blobs wins, and a tie is shared.
-- A hand of 4 is blind: you only see your cards once you have bid. So can a hand of 3 be, and
-  either can be played open.
+- A hand of 4 is blind: you only see your cards once you have bid. The hand of 3 can be the
+  blind one instead.
 - The hand of 1 is on your head: you see everyone's card except your own.
 - Nobody sees the running scores, except once: "scores on the doors", after the hand of 1, if
   there are more hands to come.
@@ -52,7 +52,7 @@ MAX_PLAYERS: int = 7
 
 HAND_SIZES: tuple[int, ...] = (7, 6, 5, 4, 3, 2, 1, 2, 3, 4, 5, 6, 7)
 TRUMP_ORDER: tuple[str | None, ...] = ("H", "C", "D", "S", None)
-# The hands that can be blind
+# The hands that can be the blind one
 BLIND_SIZES: tuple[int, ...] = (3, 4)
 HEAD_SIZE: int = 1
 # Scores on the doors comes after this many hands
@@ -79,15 +79,15 @@ def new_game(settings: Doc) -> Doc:
     }
     if not all(isinstance(choice, bool) for choice in choices.values()):
         raise GameError("Each choice about the hands must be true or false")
-    blind: object = settings.get("blind", [4])
-    if not isinstance(blind, list) or any(size not in BLIND_SIZES for size in blind):
-        raise GameError("Only hands of 3 and 4 can be blind")
+    blind: object = settings.get("blind", 4)
+    if not isinstance(blind, int) or blind not in BLIND_SIZES:
+        raise GameError("The blind hand must be the hand of 3 or the hand of 4")
 
     doc: Doc = rooms.new_room(KIND, settings.get("name"), settings.get("bots", 2), MAX_PLAYERS)
     return doc | {
         **choices,
-        # Which sizes of hand are blind
-        "blind": [size for size in BLIND_SIZES if size in blind],
+        # Which size of hand is blind
+        "blind": blind,
         "hand_number": 0,
         "hand_size": 0,
         "dealer": 0,
@@ -380,7 +380,7 @@ def bid_options(doc: Doc, seat: int) -> dict[int, Option]:
     hand: list[str] = []
     if size == HEAD_SIZE:
         chances: list[float] = [head_chance(doc, seat)]
-    elif size in doc["blind"]:
+    elif size == doc["blind"]:
         chances = [1 / players] * size
     else:
         hand = doc["hands"][seat]
@@ -400,7 +400,7 @@ def bid_options(doc: Doc, seat: int) -> dict[int, Option]:
         left_each,
         sum(bid == 0 for bid in made),
         size == HEAD_SIZE,
-        size in doc["blind"],
+        size == doc["blind"],
     ]
     return {
         bid: (
@@ -532,7 +532,7 @@ def hidden(doc: Doc, seat: int) -> str | None:
     """Why a player may not look at their own cards now, or None if they may."""
     if doc["hand_size"] == HEAD_SIZE:
         return "head"
-    if doc["hand_size"] in doc["blind"] and doc["bids"][seat] is None:
+    if doc["hand_size"] == doc["blind"] and doc["bids"][seat] is None:
         return "blind"
     return None
 
