@@ -1,5 +1,5 @@
 "use strict";
-// Shared by the games of tricks, Trumps and Blob: comparing cards, and drawing a trick and a hand
+// Shared by the games of tricks, Trumps, Blob and German whist: comparing cards, and drawing a trick and a hand
 // from the global `view`. Loaded after room.js.
 const RANKS = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"];
 
@@ -48,7 +48,7 @@ function handCards(choosing) {
   const row = el("div", "cards hand-wide");
   view.hand.forEach(c => {
     const ok = choosing && view.legal.includes(c);
-    row.append(cardEl(c, ok ? () => act({ type: "play", card: c }) : null, choosing && !ok ? "dim" : ""));
+    row.append(cardEl(c, ok ? () => act({ type: "play", card: c }) : null, (choosing && !ok ? "dim" : "") + (c === view.drawn ? " new" : "")));
   });
   return row;
 }

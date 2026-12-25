@@ -46,7 +46,7 @@ COPIED: dict[str, dict[str, type]] = {
     "paid": {"game": str, "n": int, "kind": str, "what": str, "count": int, "amount": int},
     "ended": {"game": str, "n": int, "kind": str, "won": int, "pot": int, "refunded": bool},
 }
-KINDS: tuple[str, ...] = ("stopbus", "trumps", "sevens", "blob")
+KINDS: tuple[str, ...] = ("stopbus", "trumps", "sevens", "blob", "whist")
 ACCOUNT_ID: re.Pattern[str] = re.compile(r"[A-Za-z0-9-]{8,40}")
 WORD: re.Pattern[str] = re.compile(r"[A-Za-z0-9_-]{1,40}")
 MOST_PENNIES: int = 10_000_000

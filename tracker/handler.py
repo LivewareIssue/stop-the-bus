@@ -3,10 +3,10 @@
 It serves a home page, the online games, the table trackers, and people's accounts:
 
 - `home.html` lists the games and the games this phone has taken part in.
-- `play.html` (Stop the Bus), `trumps.html` (Trumps), `sevens.html` (Sevens), `blob.html` (Blob)
-  and `codenames.html` (Codenames) are online games for any mix of people and agents. They share a
-  stylesheet and the waiting-room code in `room.js`. Their endpoint `api/game` runs each game on
-  the server and keeps it in a store between requests.
+- `play.html` (Stop the Bus), `trumps.html` (Trumps), `sevens.html` (Sevens), `blob.html` (Blob),
+  `whist.html` (German whist) and `codenames.html` (Codenames) are online games for any mix of
+  people and agents. They share a stylesheet and the waiting-room code in `room.js`. Their endpoint
+  `api/game` runs each game on the server and keeps it in a store between requests.
 - `tracker.html` is for following a real game of Stop the Bus. Its endpoint `api/advise` asks
   the rules-based SimpleAgent what it would do with a hand and keeps no state.
 - `blob-tracker.html` keeps score for a real game of Blob, entirely in the browser.
@@ -37,6 +37,7 @@ import online
 import rooms
 import sevens
 import trumps
+import whist
 import word_sets
 from store import Store, default_store
 
@@ -56,6 +57,7 @@ PAGES: dict[str, str] = {
     "trumps": (HERE / "trumps.html").read_text(encoding="utf-8"),
     "sevens": (HERE / "sevens.html").read_text(encoding="utf-8"),
     "blob": (HERE / "blob.html").read_text(encoding="utf-8"),
+    "whist": (HERE / "whist.html").read_text(encoding="utf-8"),
     "codenames": (HERE / "codenames.html").read_text(encoding="utf-8"),
     "word-sets": (HERE / "word-sets.html").read_text(encoding="utf-8"),
     "blob-tracker": (HERE / "blob-tracker.html").read_text(encoding="utf-8"),
@@ -217,7 +219,8 @@ def advise(payload: object) -> dict[str, Any]:
 SAVE_ATTEMPTS: int = 4
 
 # The games the site can host. Each module runs one kind of game on a room's document.
-GAMES: dict[str, Any] = {game.KIND: game for game in (online, trumps, sevens, blob, codenames)}
+MODULES: tuple[Any, ...] = (online, trumps, sevens, blob, whist, codenames)
+GAMES: dict[str, Any] = {game.KIND: game for game in MODULES}
 
 
 # What was wrong the last time everyone's balances were checked, which should be nothing

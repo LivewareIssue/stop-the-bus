@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>German whist</title>
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/menu.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1 id="title">German whist</h1>
+  </header>
+  <main id="main"></main>
+  <div class="actions" id="actions"></div>
+  <footer>
+    <span class="status" id="status" role="status"></span>
+  </footer>
+</div>
+<script src="../assets/avatar.js"></script>
+<script src="../assets/accounts.js"></script>
+<script src="../assets/menu.js"></script>
+<script src="../assets/room.js"></script>
+<script src="../assets/tricks.js"></script>
+<script>
+"use strict";
+// German whist: how one person's view of the game is drawn. The waiting room, the cards and the
+// conversation with the server are in room.js, and drawing tricks and hands is in tricks.js.
+// It only shows what is on the table now: remembering the rest is part of the game.
+const LOOK_FOR = 1500;   // How long to show the end of a trick that this page missed
+let shown = null, looking = null;
+
+// The other player, and trumps
+function renderTop(main) {
+  const seat = 1 - view.you, s = view.seats[seat], block = el("section", "block tight");
+  const row = el("div", "seat whist-top" + (view.turn === seat ? " turn" : "")), who = el("div", "who", s.name), right = el("div", "trumps-line");
+  if (s.tricks !== null) who.append(el("small", null, tricks(s.tricks)));
+  right.append("Trumps", suitSpan(view.trumps, "suit-big"));
+  row.append(face(seat), who, right); block.append(row); main.append(block);
+}
+
+// The pile, and the trick. A finished trick stays until somebody leads to the next one
+function renderTable(main, plays, winner) {
+  const table = el("section", "block whist-table");
+  if (view.up) {
+    const pile = el("div", "whist-pile");
+    pile.append(el("span", "label", "Pile"), cardEl(view.up), el("span", "sub", view.pile + " left"));
+    table.append(pile);
+  }
+  const trick = el("div", "whist-trick");
+  trick.append(el("span", "label", "Trick"));
+  if (plays.length) trick.append(playedCards(plays, winner ?? bestPlay(plays, view.trumps).seat));
+  if (!plays.length) trick.append(el("p", "note", nameOf(view.turn) + (view.turn === view.you ? " lead." : " leads.")));
+  else if (winner !== null) trick.append(el("p", "note", nameOf(winner) + " won it."));
+  table.append(trick); main.append(table);
+}
+
+function renderHand(main, mine) {
+  const me = view.seats[view.you], hand = el("section", "block"), top = el("div", "label-row");
+  top.append(el("span", "label", "Your hand"), el("span", "sub", me.tricks === null ? "" : tricks(me.tricks)));
+  const row = handCards(mine); row.classList.add("whist-hand");
+  hand.append(top, row); main.append(hand);
+}
+
+function renderResult(main, actions) {
+  const block = el("section", "block tight");
+  block.append(el("span", "label", "Tricks"));
+  for (const seat of [view.you, 1 - view.you]) {
+    const row = el("div", "show");
+    row.append(el("div", "who", nameOf(seat)), el("div"), el("div", "pts", String(view.seats[seat].tricks)));
+    block.append(row);
+  }
+  main.append(block);
+  const drawn = view.winners.length > 1, won = view.winners[0] === view.you;
+  actions.append(el("p", "say", drawn ? "It’s a draw." : won ? "You win the game!" : nameOf(view.winners[0]) + " wins the game."));
+  actions.append(textButton("btn primary", "Play again", () => send({ op: "again", games_played: view.games_played })));
+}
+
+startRoom({
+  kind: "whist",
+  name: "German whist",
+  settings: [{ id: "count", label: "Tricks that count", value: 13, options: [["Last\u00a013", 13], ["All\u00a026", 26]] }],
+  maxPlayers: 2,
+  waiting: v => v.phase === "game_over" || v.turn !== v.you,
+  render(main, actions) {
+    // The other player can end a trick and lead to the next before this page has asked again. Then
+    // it shows how that trick ended for a moment, as they would have seen at a table
+    const now = view.games_played + "/" + view.tricks_played, missed = shown !== null && shown !== now ? view.missed : null;
+    if (!missed) { shown = now; clearTimeout(looking); looking = null; }
+    else if (looking === null) looking = setTimeout(() => { shown = now; looking = null; render(); }, LOOK_FOR);
+
+    const mine = view.turn === view.you && !missed;
+    renderTop(main);
+    if (missed) renderTable(main, missed.plays, missed.winner);
+    else renderTable(main, view.trick, view.taken_by);
+    if (view.phase === "game_over") { renderResult(main, actions); return; }
+    renderHand(main, mine);
+    if (!mine) { actions.append(el("p", "wait", "Waiting for " + view.seats[1 - view.you].name + "…")); return; }
+    const leading = view.taken_by !== null || !view.trick.length;
+    actions.append(el("h2", null, leading ? "Your lead" : "Your turn"));
+    if (view.legal.length < view.hand.length) actions.append(el("p", "note", followNote()));
+  },
+});
+</script>
+</body>
+</html>

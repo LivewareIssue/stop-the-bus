@@ -61,6 +61,13 @@ would have played exactly as they have, and look ahead against those.
 
 `lookahead.py check` confirms the round simulator used for these agents against the real engine.
 
+## German whist
+
+`whist_worth.py` works out what each card is worth to the agent in `tracker/whist_agent.py`, by
+solving the last 13 tricks of 40,000 deals exactly. It takes half a minute and prints the numbers
+to copy in. The agent uses them to judge how the last 13 tricks will go while there is still a
+pile to draw from, and is typically one trick out.
+
 ## Blob
 
 The agents in the online game of Blob (`tracker/blob.py`) estimate how many blobs each bid or card

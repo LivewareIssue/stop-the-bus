@@ -199,6 +199,16 @@ footer .links { display: flex; gap: 14px; margin-left: auto; }
 .player-row { display: grid; grid-template-columns: 1fr 7.2rem; gap: 8px; }
 .player-row .btn { min-height: 42px; padding: 6px 8px; font-size: .9rem; }
 
+/* --- German whist --- */
+.whist-top { grid-template-columns: 30px 1fr auto; padding: 0; }
+.whist-table { flex-direction: row; gap: 22px; }
+.whist-pile, .whist-trick { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.whist-pile .card { --cw: 44px; box-shadow: 2px 2px 0 var(--card-edge), 4px 4px 0 var(--line); margin: 0 4px 4px 0; }
+/* Wide enough for seven cards to a row, so that 13 take two */
+.whist-hand { gap: 4px; }
+.whist-hand .card { --cw: clamp(32px, 10.3vw, 50px); }
+.whist-hand .card.new { outline-offset: -1px; }
+
 /* --- Avatars --- */
 .face { width: 30px; flex: none; }
 .face.initial { font-size: .82rem; }

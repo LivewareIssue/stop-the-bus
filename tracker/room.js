@@ -180,6 +180,7 @@ const PRICES = {
   blob: [["start", "To start", 20], ["blob", "Each blob", 5]],
   trumps: [["hand", "Each hand", 10]],
   stopbus: [["life", "Each life", 20]],
+  whist: [["start", "To start", 20]],
 };
 const PRICE_STEP = 5, HIGHEST_PRICE = 100;
 // Prices in words, for the waiting room
@@ -188,6 +189,7 @@ const PRICES_TEXT = {
   blob: p => Money.brief(p.start) + " to start and " + Money.brief(p.blob) + " a blob.",
   trumps: p => Money.brief(p.hand) + " for each hand you’re in, and free on a dog’s chance.",
   stopbus: (p, lives) => Money.brief(p.life) + " a life" + (lives ? ", so " + Money.brief(p.life * lives) + " to join." : " to join."),
+  whist: p => Money.brief(p.start) + " to start.",
 };
 function pricesText(prices, lives) { return PRICES_TEXT[PAGE.kind](prices, lives) + " The winner takes the lot."; }
 function agentsText(play) { return play ? "The bank pays for the agents, and keeps the pot if one wins." : "Agents don’t pay. If one wins, everyone gets their money back."; }
@@ -245,13 +247,12 @@ function renderCreate(main, actions) {
   const block = el("section", "block");
   nameField(block, lobby.money);
   for (const setting of PAGE.settings || []) block.append(settingRow(setting, lobby.settings[setting.id], v => { lobby.settings[setting.id] = v; render(); }));
+  const setBots = v => { lobby.bots = v; render(); };
+  const agents = PAGE.maxPlayers === 2 ? { label: "Play against", options: [["Agent", 1], ["Person", 0]] } : { label: "Agents", min: 0, max: PAGE.maxPlayers - 1 };
   if (PAGE.extras) PAGE.extras(block);
-  if (!PAGE.places) {
-    const bt = el("div", "field"); bt.append(el("label", null, "Agents"), stepper(lobby.bots, 0, PAGE.maxPlayers - 1, v => { lobby.bots = v; render(); }));
-    block.append(bt);
-  }
+  if (!PAGE.places) block.append(settingRow(agents, lobby.bots, setBots));
   renderMoneyChoice(block);
-  if (!PAGE.places) block.append(el("p", "note", "You can change the agents again in the waiting room. A game has " + (PAGE.minPlayers || 2) + " to " + PAGE.maxPlayers + " players in all."));
+  if (PAGE.maxPlayers > 2 && !PAGE.places) block.append(el("p", "note", "You can change the agents again in the waiting room. A game has " + (PAGE.minPlayers || 2) + " to " + PAGE.maxPlayers + " players in all."));
   main.append(block);
   if (lobby.money && !Accounts.current()) { actions.append(loginButton("Log in to play for money", location.pathname + "?money=1")); return; }
   actions.append(textButton("btn primary", busy ? "Setting up…" : "Create game", async () => {
@@ -296,7 +297,8 @@ function renderWaitingRoom(main, actions) {
   if (navigator.share) two.append(textButton("btn primary", "Share link", () => { navigator.share({ title: PAGE.name, text: "Join my game of " + PAGE.name, url: inviteLink() }).catch(() => {}); }));
   two.append(textButton("btn", "Copy link", copy));
   invite.append(two, el("p", "note", shared || "One link for everyone. Each person who opens it takes a place, until the " + (PAGE.board ? "game starts." : "cards are dealt.")));
-  main.append(invite);
+  // Nobody else can join a full game. Agents that only fill places give them up to people
+  if ((PAGE.places ? view.people.length : total) < view.max_players) main.append(invite);
   if (PAGE.places) PAGE.places(main); else renderSeated(main, total);
   if (money) {
     const block = el("section", "block"); block.append(el("span", "label", "For money"), el("p", "note", pricesText(money.prices, view.starting_lives)));
