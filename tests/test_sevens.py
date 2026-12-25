@@ -14,7 +14,7 @@ import handler as tracker  # noqa: E402
 import rooms  # noqa: E402
 import sevens  # noqa: E402
 from rooms import GameError  # noqa: E402
-from store import MemoryStore  # noqa: E402
+from store import SqliteStore  # noqa: E402
 
 EMPTY: dict[str, Any] = {"S": None, "H": None, "D": None, "C": None}
 
@@ -51,8 +51,8 @@ def table(people: int, bots: int) -> tuple[str, list[str]]:
 
 
 @pytest.fixture(autouse=True)
-def fresh_store(monkeypatch: pytest.MonkeyPatch) -> MemoryStore:
-    store = MemoryStore()
+def fresh_store(monkeypatch: pytest.MonkeyPatch) -> SqliteStore:
+    store = SqliteStore()
     monkeypatch.setattr(tracker, "STORE", store)
     monkeypatch.setattr(rooms, "AGENT_TURN_SECONDS", 0)  # See test_agent_turns.py for the wait
     return store
@@ -192,7 +192,7 @@ def test_running_out_of_cards_wins() -> None:
         sevens.act(doc, 1, {"type": "play", "card": "3D"})
 
 
-def test_a_person_only_sees_their_own_hand(fresh_store: MemoryStore) -> None:
+def test_a_person_only_sees_their_own_hand(fresh_store: SqliteStore) -> None:
     game, keys = table(3, 2)
     doc = fresh_store.get(game)
     for key in keys:
@@ -220,7 +220,7 @@ def test_the_agent_opens_its_own_cards_and_blocks_the_others() -> None:
     [(1, 1, 0), (2, 0, 1), (1, 2, 2), (2, 2, 3), (1, 4, 4), (3, 3, 5), (5, 2, 6), (1, 7, 7)],
 )
 def test_full_games_play_to_the_end(
-    people: int, bots: int, seed: int, fresh_store: MemoryStore
+    people: int, bots: int, seed: int, fresh_store: SqliteStore
 ) -> None:
     random.seed(seed)
     rng = random.Random(seed)
@@ -257,7 +257,7 @@ def test_full_games_play_to_the_end(
     final = state(game, keys[0])
     assert [s["cards"] for s in final["seats"]].count(0) == 1
     assert final["seats"][final["winner"]]["cards"] == 0
-    record = fresh_store.records.get(game, [])
+    record = fresh_store.decisions(game)
     assert all(e["choice"] in e["legal"] and e["agent"] in e["legal"] for e in record)
     assert len(json.dumps(doc)) < 6000, "the game document stays small"
 

@@ -15,7 +15,8 @@ A small site for playing card games on phones, served by one AWS Lambda function
   has the same choices about the hands.
 - **Accounts** (`login/`, `account/`, `settings/`, `avatar/`) give people a name, a cartoon
   avatar and some pretend money. There are no passwords, and nobody needs an account unless a
-  game is for money. They are kept in the browser for now; `TODO.md` has the plan for a database.
+  game is for money. They are kept in a database, which only works when the site runs on your own
+  machine: the hosted site has no accounts or money games yet (see `TODO.md`).
 - The home page lists these, and the games the phone has taken part in, so a game in progress
   can be picked up again. The menu goes straight to the latest one. Whoever created a game can
   end it from the home page, for everyone, which gives back any money paid into it.
@@ -26,14 +27,14 @@ A game is a module with the same few functions as `online.py` (Stop the Bus) and
 `new_game`, `start`, `act`, `run`, `advance`, `play_again`, `view` and `upgrade`, plus `KIND`,
 `MIN_PLAYERS` and `MAX_PLAYERS`. Register it in `GAMES` in `handler.py`, give it a page that
 calls `startRoom()` from `room.js` with a function to draw the game, and add both to `PAGES`,
-`build.py` and the home page. Give it prices in `money.py` and `room.js`, and a name in
+`build.py` and the home page. Give it usual prices in `money.py` and `room.js`, and a name in
 `accounts.js`. Waiting rooms, links, keys, saving and the calibration record
 are shared (`rooms.py`, `store.py`, `room.js`).
 
 ## How it works
 
 - `handler.py` is an AWS Lambda handler. It serves the pages, the files they share
-  (`site.css` and the scripts), and two endpoints.
+  (`site.css` and the scripts), and three endpoints.
 - `POST api/advise` serves the tracker: it calls `SimpleAgent` directly and keeps no state.
 - `tracker.html` keeps the whole game in the browser (`localStorage`) as a list of events, so
   **Undo** just removes the last one. **Options > Copy the game log** exports it as JSON,
@@ -52,16 +53,19 @@ are shared (`rooms.py`, `store.py`, `room.js`).
   their own hand.
 - The games of tricks share `tricks.js`, and `blob.js` is shared by Blob and its tracker, which
   keeps everything in the browser (`localStorage`) and never calls the server.
-- A game can be played for pretend money. The games know nothing about it: after each request
-  `money.py` works out from the game's document what every seat has paid into the pot, and who
-  gets it at the end, and each person is told about their own seat. `accounts.js` adds that to
-  the account's history, which is one list in `localStorage` that is only ever added to.
-  Balances, loans and results are worked out from it.
+- A game can be played for pretend money, at prices the host can change in steps of 5p. The games
+  know nothing about it: after each request `money.py` works out from the game's document what
+  every seat has paid into the pot, and who gets it at the end.
+- `POST api/account` serves people's accounts (`accounts.py`). They are kept as a history, which
+  is only ever added to; balances, loans and results are all worked out from it. A move is saved
+  together with what it costs, so neither can happen without the other. While a game of Blob is
+  being played, other people see its players' balances from before it, which would otherwise give
+  the scores away.
 - Every page loads `avatar.js`, which draws avatars from a small list of choices, `accounts.js`,
   and `menu.js`, which adds the balance and the menu to the page's header.
-- `store.py` keeps those documents: in memory when run locally, in a DynamoDB table when
-  `GAME_TABLE` is set. A version number on each save stops two simultaneous moves
-  overwriting each other.
+- `store.py` keeps the games and accounts: in a SQLite file when run locally, and the games only
+  in a DynamoDB table when `GAME_TABLE` is set. A version number on each save stops two
+  simultaneous moves overwriting each other.
 - Every decision a person makes online is filed beside what the agent would have done with
   the same hand, as separate small items next to the game. That is calibration data from
   real play, with its full context.
@@ -73,6 +77,16 @@ TRACKER_TOKEN=dev uv run python tracker/local.py
 ```
 
 Then open <http://localhost:8000/dev/>. No AWS account is needed.
+
+Games and accounts are kept in `card-games-data/games.db` in your home folder, or the file that
+`GAME_FILE` names, so they are still there after a restart. While it runs, `upkeep.py`:
+
+- gives back the money in any game nobody has touched for a day;
+- deletes games two weeks after they were created, but never anything in people's accounts;
+- works out every account again from the history once a day, and says so on the page of
+  everyone's balances if any of them is wrong;
+- copies the database into `backups` beside it once a day, and keeps the last 30 copies. To go
+  back to one, stop the site and put the copy in place of `games.db`.
 
 ## Deploy
 

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tracker"))
 import handler as tracker  # noqa: E402
 import rooms  # noqa: E402
 import trumps  # noqa: E402
-from store import MemoryStore  # noqa: E402
+from store import SqliteStore  # noqa: E402
 
 KINDS: tuple[str, ...] = ("stopbus", "trumps", "sevens", "blob")
 WAIT: float = rooms.AGENT_TURN_SECONDS
@@ -34,7 +34,7 @@ class Clock:
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     clock = Clock()
     monkeypatch.setattr(rooms, "time", SimpleNamespace(time=clock.time))
-    monkeypatch.setattr(tracker, "STORE", MemoryStore())
+    monkeypatch.setattr(tracker, "STORE", SqliteStore())
     return clock
 
 

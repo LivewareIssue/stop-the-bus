@@ -1,41 +1,41 @@
-"""Playing for pretend money: what everyone in a game has paid so far, and who gets the pot.
+"""Playing for money: what everyone in a game has paid so far, and who gets the pot.
 
 The games know nothing about this. After every request the handler asks this module to look at
 the game's document and work out the money from what has happened in it. All amounts are whole
 pennies.
 
-Nobody's balance is kept here. Each answer tells a person's browser what their own seat has paid
-and won, and the browser keeps their account (see `accounts.js`, and TODO.md for the plan to
-move accounts into a database).
+Nobody's balance is kept here. `entries` says what a request adds to people's accounts, and the
+store saves that together with the game (see `accounts.py` and `store.py`).
 
 A game played for money has a `money` entry in its document:
 
+- `prices` is what this game charges for each thing, as its host chose.
 - `agents` says whether agents play for money too. The bank pays for them if they do.
-- `past` holds the result of every finished game, so a phone that was closed when a game ended
-  can still find out what it won.
+- `past` holds the result of every finished game.
 - `moved` is when anything last happened, and `closed` is set once a game has been abandoned, or
   the host has ended it.
 """
 
-import re
 import time
+from typing import Any
 
 import blob
 from rooms import Doc, GameError
 
-# What each game costs. The new game screens describe these in `room.js`
-SEVENS_START: int = 10
-SEVENS_KNOCK: int = 5
-BLOB_START: int = 20
-BLOB_EACH: int = 5
-TRUMPS_HAND: int = 10
-STOPBUS_LIFE: int = 20
+# What each game charges for, and the price of each unless the host changes it. The new game screens
+# offer the same prices, in `room.js`
+PRICES: dict[str, dict[str, int]] = {
+    "sevens": {"start": 10, "knock": 5},
+    "blob": {"start": 20, "blob": 5},
+    "trumps": {"hand": 10},
+    "stopbus": {"life": 20},
+}
+# Prices go up and down in steps of 5p, which is also the lowest
+PRICE_STEP: int = 5
+HIGHEST_PRICE: int = 100
 
 # A game nobody has touched for this long is over, and everyone gets their money back
 ABANDONED_AFTER_SECONDS: int = 24 * 60 * 60
-
-# The browser makes up an account's id when it creates the account
-ACCOUNT_ID: re.Pattern[str] = re.compile(r"[A-Za-z0-9-]{8,40}")
 
 # What was paid for, how many of them, and what they came to
 type Cost = tuple[str, int, int]
@@ -44,22 +44,42 @@ type Cost = tuple[str, int, int]
 # --- sitting down ---
 
 
+def choose_prices(kind: str, chosen: object) -> dict[str, int]:
+    """What a new game charges: the usual prices, apart from any its host changed."""
+    usual: dict[str, int] = PRICES[kind]
+    if not isinstance(chosen, dict) or not chosen.keys() <= usual.keys():
+        raise GameError("Those prices are not for this game")
+    for price in chosen.values():
+        if not isinstance(price, int) or price not in range(
+            PRICE_STEP, HIGHEST_PRICE + 1, PRICE_STEP
+        ):
+            raise GameError(f"A price goes up in steps of {PRICE_STEP}p, to £1 at most")
+    return usual | chosen
+
+
 def set_up(doc: Doc, settings: Doc) -> None:
     """Note whether a new game is for money, as its host chose."""
     on, agents = settings.get("money", False), settings.get("agents_pay", False)
     if not isinstance(on, bool) or not isinstance(agents, bool):
         raise GameError("Each choice about money must be true or false")
-    doc["money"] = {"agents": agents, "past": [], "moved": 0, "closed": False} if on else None
+    if not on:
+        doc["money"] = None
+        return
+    prices: dict[str, int] = choose_prices(doc["kind"], settings.get("prices", {}))
+    doc["money"] = {"prices": prices, "agents": agents, "past": [], "moved": 0, "closed": False}
 
 
-def account_for(doc: Doc, request: Doc) -> str | None:
+def account_for(doc: Doc, request: Doc, store: Any) -> Doc | None:
     """The account someone is about to play with. Only games for money need one."""
     if not doc.get("money"):
         return None
-    account: object = request.get("account")
-    if not isinstance(account, str) or not ACCOUNT_ID.fullmatch(account):
+    if not store.keeps_accounts:
+        raise GameError("This site does not keep accounts, so its games can’t be for money")
+    who: object = request.get("account")
+    account: Doc | None = store.standing(who) if isinstance(who, str) else None
+    if account is None:
         raise GameError("This game is for money, so log in to an account first")
-    if any(info.get("account") == account for info in doc["people"]):
+    if any(info.get("account") == account["id"] for info in doc["people"]):
         raise GameError("That account is already in this game")
     return account
 
@@ -71,21 +91,15 @@ def costs(doc: Doc, seat: int) -> list[Cost]:
     """Everything a seat has had to pay for in the current game."""
     match doc["kind"]:
         case "sevens":
-            knocks: int = doc["knocks"][seat]
-            paid: list[Cost] = [
-                ("start", 1, SEVENS_START),
-                ("knock", knocks, knocks * SEVENS_KNOCK),
-            ]
+            counts: dict[str, int] = {"start": 1, "knock": doc["knocks"][seat]}
         case "blob":
-            blobs: int = blob.total_blobs(doc)[seat]
-            paid = [("start", 1, BLOB_START), ("blob", blobs, blobs * BLOB_EACH)]
+            counts = {"start": 1, "blob": blob.total_blobs(doc)[seat]}
         case "trumps":
-            hands: int = doc["hands_in"][seat]
-            paid = [("hand", hands, hands * TRUMPS_HAND)]
+            counts = {"hand": doc["hands_in"][seat]}
         case _:
-            lives: int = doc["starting_lives"]
-            paid = [("life", lives, lives * STOPBUS_LIFE)]
-    return [cost for cost in paid if cost[1]]
+            counts = {"life": doc["starting_lives"]}
+    prices: dict[str, int] = doc["money"]["prices"]
+    return [(what, count, count * prices[what]) for what, count in counts.items() if count]
 
 
 def total(paid: list[Cost]) -> int:
@@ -177,6 +191,51 @@ def touch(doc: Doc) -> None:
         doc["money"]["moved"] = int(time.time())
 
 
+# --- what goes in people's accounts ---
+
+
+def in_play(doc: Doc) -> bool:
+    """Whether a game for money is being played now."""
+    book: Doc | None = doc.get("money")
+    return bool(book) and not book["closed"] and doc["phase"] not in ("lobby", "game_over")
+
+
+def ledger(doc: Doc) -> dict[tuple[str, int], tuple[list[Cost], Doc | None]]:
+    """What each account has paid for in each game played in this room, and the result of those
+    that have finished."""
+    found: dict[tuple[str, int], tuple[list[Cost], Doc | None]] = {}
+    for result in doc["money"]["past"] if doc.get("money") else []:
+        for info, person in zip(doc["people"], result["people"], strict=True):
+            found[info["account"], result["game"]] = person["paid"], result | person
+    if in_play(doc):
+        for info in doc["people"]:
+            found[info["account"], doc["games_played"] + 1] = costs(doc, info["seat"]), None
+    return found
+
+
+def entries(before: Doc, after: Doc) -> list[Doc]:
+    """What a request that changed a game adds to the history of the people in it. `accounts.py`
+    describes the entries."""
+    was: dict[tuple[str, int], tuple[list[Cost], Doc | None]] = ledger(before)
+    added: list[Doc] = []
+    for (who, number), (paid, result) in ledger(after).items():
+        paid_before, result_before = was.get((who, number), ([], None))
+        if result_before:
+            continue
+        about: Doc = {"who": who, "game": after["id"], "n": number, "kind": after["kind"]}
+        about["at"] = int(time.time() * 1000)
+        had: dict[str, tuple[int, int]] = {what: (n, amount) for what, n, amount in paid_before}
+        for what, count, amount in paid:
+            count_before, amount_before = had.get(what, (0, 0))
+            if amount > amount_before:
+                new: Doc = {"count": count - count_before, "amount": amount - amount_before}
+                added.append({"t": "paid", "what": what} | about | new)
+        if result:
+            ending: Doc = {name: result[name] for name in ("won", "pot", "refunded")}
+            added.append({"t": "ended"} | about | ending)
+    return added
+
+
 # --- what one person is told ---
 
 
@@ -186,11 +245,12 @@ def statement(doc: Doc, person: int) -> Doc:
     book: Doc | None = doc.get("money")
     if not book:
         return {}
-    playing: bool = doc["phase"] not in ("lobby", "game_over") and not book["closed"]
+    playing: bool = in_play(doc)
     info: Doc = doc["people"][person]
     return {
         "money": {
             "account": info["account"],
+            "prices": book["prices"],
             "agents": book["agents"],
             "closed": book["closed"],
             # The game being played now, if there is one

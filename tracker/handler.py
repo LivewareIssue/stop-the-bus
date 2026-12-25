@@ -10,9 +10,9 @@ It serves a home page, the online games, the table trackers, and people's accoun
 - `tracker.html` is for following a real game of Stop the Bus. Its endpoint `api/advise` asks
   the rules-based SimpleAgent what it would do with a hand and keeps no state.
 - `blob-tracker.html` keeps score for a real game of Blob, entirely in the browser.
-- `login.html`, `account.html`, `settings.html` and `avatar.html` are for people's accounts. Those
-  are kept in each browser for now, by `accounts.js`. The server only works out what a game
-  played for pretend money costs, in `money.py`.
+- `login.html`, `account.html`, `settings.html` and `avatar.html` are for people's accounts. Their
+  endpoint `api/account` is in `accounts.py`. What a game played for money costs is worked out in
+  `money.py`, and saved in people's accounts together with the move that costs it.
 
 Every request must start with the secret path segment in TRACKER_TOKEN, so the function URL
 on its own is not enough to reach any of it.
@@ -23,9 +23,11 @@ import hmac
 import json
 import os
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import accounts
 import blob
 import money
 import online
@@ -97,7 +99,12 @@ SUITS: dict[str, Suit] = {
 RANK_CODES: dict[Rank, str] = {rank: code for code, rank in RANKS.items()}
 SUIT_CODES: dict[Suit, str] = {suit: code for code, suit in SUITS.items()}
 
-MAX_BODY_BYTES: int = 2048
+# The most each endpoint reads. A phone can send every account it kept for itself in one go
+MAX_BODY_BYTES: dict[str, int] = {
+    "api/advise": 2048,
+    "api/game": 2048,
+    "api/account": 4 * 1024 * 1024,
+}
 
 
 def parse_card(code: object) -> Card:
@@ -206,11 +213,41 @@ SAVE_ATTEMPTS: int = 4
 GAMES: dict[str, Any] = {game.KIND: game for game in (online, trumps, sevens, blob)}
 
 
+# What was wrong the last time everyone's balances were checked, which should be nothing
+PROBLEMS: list[str] = []
+
+
 def answer(doc: rooms.Doc, person: int) -> dict[str, Any]:
     """What one person may see: the game itself, everyone's avatars, and their own money."""
     game: Any = GAMES[doc.get("kind", online.KIND)]
     room: rooms.Doc = rooms.looks(doc) | rooms.ending(doc, person)
-    return {"view": game.view(doc, person)} | room | money.statement(doc, person)
+    book: rooms.Doc = money.statement(doc, person)
+    if book:
+        book["money"]["you"] = STORE.standing(book["money"]["account"])
+    return {"view": game.view(doc, person)} | room | book
+
+
+def save(before: rooms.Doc, doc: rooms.Doc) -> bool:
+    """Save a game that has changed, along with what that does to people's accounts. Returns
+    whether it was saved: it isn't if someone else saved it first."""
+    expected: int = doc["version"]
+    doc["version"] = expected + 1
+    return STORE.update(doc, expected, money.entries(before, doc))
+
+
+def account_api(payload: object) -> dict[str, Any]:
+    if not STORE.keeps_accounts:
+        raise ValueError("This site does not keep accounts")
+    found: dict[str, Any] = accounts.api(STORE, payload)
+    return found | ({"problems": PROBLEMS} if "people" in found else {})
+
+
+def introduction(payload: dict[str, Any], account: rooms.Doc | None) -> rooms.Doc:
+    """What a game keeps about someone new. If they are playing with an account it comes from
+    there, whatever their phone says."""
+    if account is None:
+        return {"account": None, "look": rooms.clean_look(payload.get("look"))}
+    return {"account": account["id"], "name": account["name"], "look": account["look"]}
 
 
 def game_api(payload: object) -> dict[str, Any]:
@@ -225,10 +262,8 @@ def game_api(payload: object) -> dict[str, Any]:
             raise ValueError("Unknown game")
         created: rooms.Doc = GAMES[kind].new_game(payload)
         money.set_up(created, payload)
-        created["people"][rooms.HOST] |= {
-            "account": money.account_for(created, payload),
-            "look": rooms.clean_look(payload.get("look")),
-        }
+        account: rooms.Doc | None = money.account_for(created, payload, STORE)
+        created["people"][rooms.HOST] |= introduction(payload, account)
         STORE.create(created)
         return {
             "game": created["id"],
@@ -255,15 +290,11 @@ def game_api(payload: object) -> dict[str, Any]:
         if op == "join":
             if ended:
                 raise ValueError("That game has been ended")
-            account: str | None = money.account_for(doc, payload)
-            result["key"] = rooms.join_room(
-                doc, payload.get("code"), payload.get("name"), game.MAX_PLAYERS
-            )
+            account = money.account_for(doc, payload, STORE)
+            name: object = account["name"] if account else payload.get("name")
+            result["key"] = rooms.join_room(doc, payload.get("code"), name, game.MAX_PLAYERS)
             person: int = len(doc["people"]) - 1
-            doc["people"][person] |= {
-                "account": account,
-                "look": rooms.clean_look(payload.get("look")),
-            }
+            doc["people"][person] = introduction(payload, account) | doc["people"][person]
             result["game"] = doc["id"]
         else:
             person = rooms.person_of(doc, payload.get("key"))
@@ -311,14 +342,19 @@ def game_api(payload: object) -> dict[str, Any]:
             return result | answer(doc, person) | rooms.agent_wait(doc)
 
         money.touch(doc)
-        expected: int = doc["version"]
-        doc["version"] = expected + 1
-        if STORE.update(doc, expected):
+        if save(json.loads(before), doc):
             for offset, decision in enumerate(decisions):
                 STORE.log(doc["id"], first_sequence + offset, decision, doc["expires"])
             return result | answer(doc, person) | rooms.agent_wait(doc)
 
     raise ValueError("The game is busy. Try again.")
+
+
+APIS: dict[str, Callable[[object], dict[str, Any]]] = {
+    "api/advise": advise,
+    "api/game": game_api,
+    "api/account": account_api,
+}
 
 
 def respond(status: int, body: str, content_type: str, **headers: str) -> dict[str, Any]:
@@ -361,19 +397,19 @@ def handler(event: dict[str, Any], context: object = None) -> dict[str, Any]:
 
     if method == "GET" and route in ASSETS:
         body, content_type = ASSETS[route]
+        if route == "assets/accounts.js" and not STORE.keeps_accounts:
+            body = body.replace("const KEEPS_ACCOUNTS = true;", "const KEEPS_ACCOUNTS = false;")
         return respond(200, body, content_type)
 
-    if method == "POST" and route in ("api/advise", "api/game"):
+    if method == "POST" and route in APIS:
         raw: str = event.get("body") or ""
         try:
             if event.get("isBase64Encoded"):
                 raw = base64.b64decode(raw).decode("utf-8")
-            if len(raw) > MAX_BODY_BYTES:
+            if len(raw) > MAX_BODY_BYTES[route]:
                 raise ValueError("Request too large")
             payload: object = json.loads(raw)
-            return respond_json(
-                200, advise(payload) if route == "api/advise" else game_api(payload)
-            )
+            return respond_json(200, APIS[route](payload))
         except (ValueError, KeyError, TypeError) as error:
             return respond_json(400, {"error": str(error)})
 

@@ -5,7 +5,6 @@
 // A game's page loads this file, then calls startRoom() with a description of the game:
 //   kind        the game's name on the server, e.g. "trumps"
 //   name        its title
-//   blurb       a sentence for the "new game" screen
 //   settings    choices for a new game: a number is { id, label, value, min, max }, and a pick
 //               from a few is { id, label, value, options: [[text, value], ...] }
 //   minPlayers  the fewest players the game takes, if that is more than 2
@@ -35,7 +34,7 @@ let problem = "";           // last error, shown in the footer
 let looks = [];             // everyone's avatar, by seat, or null for a person without one
 let money = null;           // the pot and what this seat has paid and won, if the game is for money
 let ended = false;          // whether the host has ended the game
-let lobby = { name: Accounts.current() ? Accounts.current().name : recall(NAME_KEY) || "", bots: 2, settings: {}, money: params.has("money"), agentsPay: false };
+let lobby = { name: Accounts.current() ? Accounts.current().name : recall(NAME_KEY) || "", bots: 2, settings: {}, money: params.has("money"), agentsPay: false, prices: {} };
 let polls = 0, pollTimer = null, shared = "";
 let agentIn = null;         // seconds until an agent plays, or null if none is about to
 
@@ -74,10 +73,10 @@ function button(cls, onTap, disabled) {
 }
 function textButton(cls, text, onTap, disabled) { const b = button(cls, onTap, disabled); b.textContent = text; return b; }
 function nameOf(seat) { return seat === view.you ? "You" : view.seats[seat].name; }
-function stepper(value, min, max, onChange) {
-  const st = el("div", "stepper");
-  st.append(textButton("", "−", () => onChange(value - 1), value <= min), el("output", null, String(value)),
-            textButton("", "+", () => onChange(value + 1), value >= max));
+function stepper(value, min, max, onChange, step = 1, show = String) {
+  const st = el("div", "stepper" + (step > 1 ? " wide" : ""));
+  st.append(textButton("", "−", () => onChange(value - step), value <= min), el("output", null, show(value)),
+            textButton("", "+", () => onChange(value + step), value >= max));
   return st;
 }
 
@@ -91,7 +90,7 @@ function optionButtons(label, options, value, onChange) {
 }
 function settingRow(setting, value, onChange) {
   const row = el("div", "field");
-  row.append(el("label", null, setting.label), setting.options ? optionButtons(setting.label, setting.options, value, onChange) : stepper(value, setting.min, setting.max, onChange));
+  row.append(el("label", null, setting.label), setting.options ? optionButtons(setting.label, setting.options, value, onChange) : stepper(value, setting.min, setting.max, onChange, setting.step, setting.show));
   return row;
 }
 
@@ -120,11 +119,11 @@ async function api(body) {
     return data;
   }
 }
-// Keep the latest answer about the game, and pass on what it says about money to the account
+// Keep the latest answer about the game, and what it says about the balance of whoever is playing
 function take(data) {
   view = data.view; looks = data.looks; money = data.money || null; ended = data.ended;
-  Accounts.recordGame(GAME, PAGE.kind, money);
-  Menu.show(money && { pot: money.game ? money.pot : null, account: money.account });
+  Accounts.keep(money && money.you);
+  Menu.show(money && { pot: money.game ? money.pot : null, person: money.you });
 }
 async function send(body) {
   if (busy) return;
@@ -160,22 +159,36 @@ function schedulePoll() {
 document.addEventListener("visibilitychange", () => { if (!document.hidden && GAME && KEY && PAGE) { polls = 0; refresh().then(schedulePoll); } });
 
 /* ---------- money ---------- */
-// What a game costs, in words. The amounts are set in money.py
+// What each game charges for, and the usual price of each. money.py has the same prices, and checks
+// any that the host changes
 const PRICES = {
-  sevens: () => "10p to start and 5p a knock.",
-  blob: () => "20p to start and 5p a blob.",
-  trumps: () => "10p for each hand you’re in, and free on a dog’s chance.",
-  stopbus: lives => "20p a life" + (lives ? ", so " + Money.brief(20 * lives) + " to join." : " to join."),
+  sevens: [["start", "To start", 10], ["knock", "Each knock", 5]],
+  blob: [["start", "To start", 20], ["blob", "Each blob", 5]],
+  trumps: [["hand", "Each hand", 10]],
+  stopbus: [["life", "Each life", 20]],
 };
-function pricesText(lives) { return PRICES[PAGE.kind](lives) + " The winner takes the lot."; }
+const PRICE_STEP = 5, HIGHEST_PRICE = 100;
+// Prices in words, for the waiting room
+const PRICES_TEXT = {
+  sevens: p => Money.brief(p.start) + " to start and " + Money.brief(p.knock) + " a knock.",
+  blob: p => Money.brief(p.start) + " to start and " + Money.brief(p.blob) + " a blob.",
+  trumps: p => Money.brief(p.hand) + " for each hand you’re in, and free on a dog’s chance.",
+  stopbus: (p, lives) => Money.brief(p.life) + " a life" + (lives ? ", so " + Money.brief(p.life * lives) + " to join." : " to join."),
+};
+function pricesText(prices, lives) { return PRICES_TEXT[PAGE.kind](prices, lives) + " The winner takes the lot."; }
 function agentsText(play) { return play ? "The bank pays for the agents, and keeps the pot if one wins." : "Agents don’t pay. If one wins, everyone gets their money back."; }
 const ON_OFF = [["Off", false], ["On", true]];
 function loginButton(text, back) { return textButton("btn primary", text, () => { location.href = Accounts.page("login/", back); }); }
 
 function renderMoneyChoice(block) {
+  if (!KEEPS_ACCOUNTS) return;
   block.append(settingRow({ label: "Money", options: ON_OFF }, lobby.money, on => { lobby.money = on; render(); }));
   if (!lobby.money) return;
-  block.append(el("p", "note", pricesText(lobby.settings.lives) + " It’s pretend money, and everyone needs an account to join."));
+  for (const [id, label] of PRICES[PAGE.kind]) {
+    block.append(settingRow({ label, min: PRICE_STEP, max: HIGHEST_PRICE, step: PRICE_STEP, show: Money.brief }, lobby.prices[id], price => { lobby.prices[id] = price; render(); }));
+  }
+  const about = { trumps: "A hand is free on a dog’s chance. ", stopbus: "That’s " + Money.brief(lobby.prices.life * lobby.settings.lives) + " each to join. " }[PAGE.kind] || "";
+  block.append(el("p", "note", about + "The winner takes the lot. Everyone needs an account to join."));
   if (!lobby.bots) return;
   block.append(settingRow({ label: "Agents play for money", options: ON_OFF }, lobby.agentsPay, on => { lobby.agentsPay = on; render(); }), el("p", "note", agentsText(lobby.agentsPay)));
 }
@@ -217,7 +230,6 @@ function memberUrl(game, key) { return "?g=" + encodeURIComponent(game) + "&k=" 
 
 function renderCreate(main, actions) {
   const block = el("section", "block");
-  block.append(el("p", "note", PAGE.blurb + " Everyone plays on their own phone. You get one link to send to the other players, and you choose how many agents sit in."));
   nameField(block, lobby.money);
   for (const setting of PAGE.settings || []) block.append(settingRow(setting, lobby.settings[setting.id], v => { lobby.settings[setting.id] = v; render(); }));
   const bt = el("div", "field"); bt.append(el("label", null, "Agents"), stepper(lobby.bots, 0, PAGE.maxPlayers - 1, v => { lobby.bots = v; render(); }));
@@ -229,7 +241,7 @@ function renderCreate(main, actions) {
   actions.append(textButton("btn primary", busy ? "Setting up…" : "Create game", async () => {
     busy = true; problem = ""; render();
     try {
-      const choices = { op: "create", kind: PAGE.kind, bots: lobby.bots, money: lobby.money, agents_pay: lobby.money && lobby.agentsPay };
+      const choices = { op: "create", kind: PAGE.kind, bots: lobby.bots, money: lobby.money, agents_pay: lobby.money && lobby.agentsPay, prices: lobby.prices };
       const data = await api(Object.assign(choices, introduction(lobby.money), lobby.settings));
       rememberGame(data.game, data.key, PAGE.kind);
       location.replace(memberUrl(data.game, data.key));
@@ -242,7 +254,6 @@ function renderJoin(main, actions) {
   block.append(el("span", "label", "You have been invited"));
   block.append(el("p", "note", "Join a game of " + PAGE.name + ". You play on this phone and only you see your cards."));
   const forMoney = params.has("m");   // The link says so. The server checks
-  if (forMoney) block.append(el("p", "note", "It’s for pretend money: " + pricesText()));
   nameField(block, forMoney);
   main.append(block);
   if (forMoney && !Accounts.current()) { actions.append(loginButton("Log in to join", true)); return; }
@@ -286,7 +297,7 @@ function renderWaitingRoom(main, actions) {
   who.append(agents);
   main.append(who);
   if (money) {
-    const block = el("section", "block"); block.append(el("span", "label", "For pretend money"), el("p", "note", pricesText(view.starting_lives)));
+    const block = el("section", "block"); block.append(el("span", "label", "For money"), el("p", "note", pricesText(money.prices, view.starting_lives)));
     if (view.bots) block.append(el("p", "note", agentsText(money.agents)));
     main.append(block);
   }
@@ -329,11 +340,13 @@ function startRoom(page) {
   PAGE = page;
   document.getElementById("title").textContent = page.name;
   for (const setting of page.settings || []) lobby.settings[setting.id] = setting.value;
+  for (const [id, , usual] of PRICES[page.kind]) lobby.prices[id] = usual;
   lobby.bots = Math.min(lobby.bots, page.maxPlayers - 1);
   // Put a person's own key in the address, so reloading or bookmarking brings back their place
   if (GAME && KEY && !params.get("k")) history.replaceState(null, "", memberUrl(GAME, KEY));
   if (GAME && KEY) { rememberGame(GAME, KEY, page.kind); Menu.backTo = location.pathname + "?g=" + encodeURIComponent(GAME); }
-  Accounts.catchUp(GAME).then(changed => { if (changed) Menu.refresh(); });
   render();
+  // Someone whose account this phone hadn't heard of yet can now be shown who they are playing as
+  if (!GAME && !Accounts.current()) Accounts.ready.then(() => { const me = Accounts.current(); if (me) { lobby.name = lobby.name || me.name; render(); } });
   if (GAME && KEY) refresh().then(schedulePoll);
 }

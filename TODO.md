@@ -1,33 +1,27 @@
 # To do
 
-## Move accounts into a database
+## Accounts on the hosted site
 
-Accounts, avatars, loans, balances and game results are kept in each phone's browser for now, by
-`tracker/accounts.js`. The server works out what a money game costs each player and who wins the
-pot (`tracker/money.py`), and each browser adds that to its own copy. Moving to a database means:
+Accounts and games are kept in a SQLite file when the site runs on your own machine
+(`SqliteStore` in `tracker/store.py`). The hosted site keeps its games in DynamoDB, which has
+nowhere to keep accounts yet, so it hides them and only offers games without money.
 
-- [ ] Save games on the server so that a restart doesn't lose them: SQLite when running locally,
-      DynamoDB for the hosted site, both behind `Store` in `tracker/store.py`.
-- [ ] Keep the history on the server instead. It is already one list that is only added to, so
-      the entries described at the top of `accounts.js` can move over as they are. `read()` and
-      `add()` are the only places that touch it.
-- [ ] Charge players on the server, in the same save as the move that costs them. At the moment a
-      phone catches up when it next opens the site.
-- [ ] Copy over the accounts people have already made on their phones, and sort out any names used
-      on more than one phone.
-- [ ] Remove the notes on the login page and the Everyone tab that say accounts are kept in this
-      browser.
+- [ ] Give `DynamoStore` the same functions for accounts as `SqliteStore`. It needs a second table,
+      keyed by person, and the function's role needs `UpdateItem` and `Query`.
+- [ ] Save a move and what it costs in one `TransactWriteItems`.
+- [ ] Run the tests in `tests/test_accounts.py` on both.
 
-These need the database before they can work properly:
+## Accounts on your own machine
 
-- [ ] Log in to the same account from any phone.
-- [ ] See everyone's balances and loans, not only those of people who use this phone.
-- [ ] During a game of Blob, show players' balances from before the game on the Everyone tab, so
-      that nobody can work out the scores early.
-- [ ] Stop people changing their own balance. Anyone who knows how can edit what is in their browser.
+- [ ] Once everyone has opened the site on the phones they used before there was a database, take out
+      the copying of their old accounts: `copyOldAccounts` in `accounts.js` and `copy_history` in
+      `accounts.py`. Until then, somebody who knows how could send made-up accounts.
+- [ ] Keep a second copy of the backups somewhere other than this machine.
 
 ## Keep every game
 
-- [ ] Save every shuffle and move, so that any game can be played back and every account can be
-      rebuilt from the history. Nothing keeps the shuffles today.
-- [ ] Rebuild everything once a day, compare it with the balances, and report any difference.
+Every account can be rebuilt from the history, and the site checks once a day that they match. The
+cards and moves of a game are still deleted after two weeks.
+
+- [ ] Save every shuffle and move, so that any game can be played back for good. Nothing keeps the
+      shuffles today.

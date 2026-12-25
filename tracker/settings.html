@@ -35,14 +35,17 @@ function nameForm(block, me) {
   const label = el("label", "label", "Your name"), input = el("input"), problem = el("p", "err"), two = el("div", "two");
   input.type = "text"; input.maxLength = Accounts.MAX_NAME; input.value = me.name; input.autocomplete = "nickname"; input.id = label.htmlFor = "name";
   problem.setAttribute("role", "alert"); problem.hidden = true;
-  const finish = () => { naming = false; Menu.refresh(); draw(); };
-  const save = () => {
-    try { Accounts.rename(me.id, input.value); } catch (e) { problem.textContent = e.message; problem.hidden = false; return; }
+  const finish = () => { naming = false; draw(); };
+  const save = async () => {
+    if (saving.disabled) return;   // Enter was pressed twice
+    saving.disabled = true;
+    try { await Accounts.rename(input.value); } catch (e) { problem.textContent = e.message; problem.hidden = false; saving.disabled = false; return; }
     finish();
   };
+  const saving = textButton("btn primary", "Save", save);
   input.addEventListener("input", () => { problem.hidden = true; });
   input.addEventListener("keydown", event => { if (event.key === "Enter") save(); });
-  two.append(textButton("btn", "Cancel", finish), textButton("btn primary", "Save", save));
+  two.append(textButton("btn", "Cancel", finish), saving);
   block.append(label, input, problem, two);
 }
 function draw() {
@@ -54,11 +57,11 @@ function draw() {
   block.append(el("b", "big-name", me.name), linkButton("Change your avatar", Accounts.page("avatar/", true)),
     textButton("btn", "Change your name", () => { naming = true; draw(); }));
 }
-if (!Accounts.current()) location.replace(Accounts.page("login/", true));
-else {
+Accounts.ready.then(() => {
+  if (!Accounts.current()) { location.replace(Accounts.page("login/", true)); return; }
   draw();
   document.getElementById("actions").append(textButton("btn danger", "Log out", () => { Accounts.logOut(); location.replace(Accounts.page("login/", back)); }));
-}
+});
 </script>
 </body>
 </html>

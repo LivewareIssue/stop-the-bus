@@ -39,9 +39,8 @@ const TABS = {
   Clothes: { topColour: ["Main colour", ""], patternColour: ["Pattern colour", ""], top: ["Clothes", "all"], pattern: ["Pattern", "body"] },
   Extras: { background: ["Background colour", ""], glasses: ["Glasses", "head"] },
 };
-const me = Accounts.current(), isNew = params.has("new"), next = Accounts.wayBack() || Accounts.page(isNew ? "" : "settings/");
-const saved = me && Avatar.clean(me.look);
-let look = saved;
+const isNew = params.has("new"), next = Accounts.wayBack() || Accounts.page(isNew ? "" : "settings/");
+let me = null, saved = null, look = null;
 let refreshers = [], waiting = false;   // What redraws the open tab, without losing your place in it
 
 function changed() { return JSON.stringify(look) !== JSON.stringify(saved); }
@@ -88,20 +87,23 @@ function openTab(name) {
   }
   main.scrollTop = 0; refresh();
 }
-function save() {
-  try { Accounts.setLook(me.id, look); } catch (e) { document.getElementById("status").textContent = e.message; return; }
+async function save() {
+  const button = document.getElementById("save"); button.disabled = true;
+  try { await Accounts.setLook(look); } catch (e) { document.getElementById("status").textContent = e.message; button.disabled = false; return; }
   location.href = next;
 }
 
-if (!me) location.replace(Accounts.page("login/", true));
-else {
+Accounts.ready.then(() => {
+  me = Accounts.current();
+  if (!me) { location.replace(Accounts.page("login/", true)); return; }
+  look = saved = Avatar.clean(me.look);
   const both = el("div", "two"), done = textButton("btn primary", "Save", save); done.id = "save";
   both.append(textButton("btn", "Surprise me", () => { look = Avatar.clean(Avatar.random()); refresh(); }), done);
   document.getElementById("actions").append(both);
   const leave = document.getElementById("leave");
   leave.href = next; leave.textContent = isNew ? "Do this later" : "Back to settings";
   openTab("Face");
-}
+});
 </script>
 </body>
 </html>

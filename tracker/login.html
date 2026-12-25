@@ -28,18 +28,19 @@
 <script>
 "use strict";
 // Pick who you are, or create an account. There are no passwords.
-const people = Accounts.all(), next = Accounts.wayBack();
-let creating = params.has("new") || !people.length, picked = null, typed = "";
+const next = Accounts.wayBack();
+let people = null, creating = params.has("new"), picked = null, typed = "";
 
 function say(text) { const status = document.getElementById("status"); status.textContent = text; status.className = "status" + (text ? " warn" : ""); }
-function attempt(step) { try { step(); } catch (e) { say(e.message); } }
 
 function drawLogin(main, actions) {
   const block = el("section", "block"), label = el("label", "label", "Who are you?"), choice = el("select"), blank = el("option", null, "Choose your name");
   choice.id = label.htmlFor = "who"; blank.value = ""; choice.append(blank);
   for (const person of people) { const option = el("option", null, person.name); option.value = person.id; choice.append(option); }
   choice.value = picked ? picked.id : "";
-  const face = el("div", "big-face"), enter = textButton("btn primary", "Log in", () => attempt(() => { Accounts.use(picked.id); location.href = next || "../"; }));
+  const face = el("div", "big-face"), enter = textButton("btn primary", "Log in", () => {
+    try { Accounts.use(picked); location.href = next || "../"; } catch (e) { say(e.message); }
+  });
   // Leaves the drop-down itself alone. An iPhone opens it again if it is replaced and given the focus
   const show = () => {
     face.hidden = enter.disabled = !picked;
@@ -55,11 +56,16 @@ function drawCreate(main, actions) {
   const block = el("section", "block"), label = el("label", "label", "Your name"), input = el("input");
   input.type = "text"; input.maxLength = Accounts.MAX_NAME; input.value = typed; input.autocomplete = "nickname"; input.id = label.htmlFor = "who";
   input.addEventListener("input", () => { typed = input.value; say(""); });
-  const create = () => attempt(() => { Accounts.create(typed); location.href = Accounts.page("avatar/?new=1", next); });
+  const create = async () => {
+    if (enter.disabled) return;   // Enter was pressed twice
+    enter.disabled = true;
+    try { await Accounts.create(typed); location.href = Accounts.page("avatar/?new=1", next); } catch (e) { say(e.message); enter.disabled = false; }
+  };
+  const enter = textButton("btn primary", "Create account", create);
   input.addEventListener("keydown", event => { if (event.key === "Enter") create(); });
-  block.append(label, input, el("p", "note", "The bank lends you " + "£" + Accounts.LOAN / 100 + " to start with. It’s all pretend money."));
+  block.append(label, input);
   main.append(block);
-  actions.append(textButton("btn primary", "Create account", create));
+  actions.append(enter);
   if (people.length) actions.append(textButton("btn", "I already have an account", () => { creating = false; draw(); }));
 }
 function draw() {
@@ -67,12 +73,21 @@ function draw() {
   main.replaceChildren(); actions.replaceChildren(); say("");
   document.getElementById("title").textContent = creating ? "New account" : "Log in";
   (creating ? drawCreate : drawLogin)(main, actions);
-  main.append(el("p", "note", "Accounts are kept in this browser for now, so you’ll only see people who created theirs on this phone."));
+}
+// Everyone's names come from the server, so there is nothing to choose from until it answers
+async function load() {
+  const actions = document.getElementById("actions"); actions.replaceChildren(); say("");
+  try { await Accounts.loaded; people = (await Accounts.everyone()).people; }
+  catch (e) {
+    try { people = (await Accounts.everyone()).people; }
+    catch (again) { say(again.message); actions.append(textButton("btn", "Try again", load)); return; }
+  }
+  creating = creating || !people.length; draw();
 }
 document.getElementById("anonymous").addEventListener("click", event => {
   try { Accounts.playAnonymously(); event.preventDefault(); location.href = next || "../"; } catch (e) { /* follow the link, which does without being remembered */ }
 });
-draw();
+if (KEEPS_ACCOUNTS) load(); else location.replace("../");
 </script>
 </body>
 </html>

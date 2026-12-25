@@ -97,6 +97,7 @@ input[type="text"], select { font: inherit; color: var(--ink); background: var(-
 .options { display: flex; gap: 6px; }
 .options .btn { min-height: 42px; padding: 6px 12px; font-size: .9rem; }
 .stepper output { min-width: 1.6em; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stepper.wide output { min-width: 3em; }
 .note { margin: 0; color: var(--muted); font-size: .88rem; }
 .err { margin: 0; color: var(--warn); font-size: .9rem; font-weight: 600; }
 textarea { width: 100%; min-height: 90px; font: .78rem/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }

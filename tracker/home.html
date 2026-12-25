@@ -28,17 +28,18 @@
 "use strict";
 // The front page: the games on offer, and the games this phone has taken part in.
 if (new URLSearchParams(location.search).has("anonymous")) { try { Accounts.playAnonymously(); Menu.refresh(); } catch (e) { /* asked again next time */ } }
-else if (!Accounts.current() && !Accounts.isAnonymous()) location.replace("login/");
+function askWho() { if (!Accounts.current() && !Accounts.isAnonymous()) location.replace("login/"); }
+Accounts.loaded.then(askWho, () => {});   // With no connection, carry on with what this phone knows
 const GAMES = {
-  stopbus: { name: "Stop the Bus", path: "play/", about: "Three cards each. Build a flush or a prile and stop the bus. 2 to 8 players." },
-  trumps: { name: "Trumps", path: "trumps/", about: "Knockout whist with a dog’s chance. 2 to 7 players." },
-  sevens: { name: "Sevens", path: "sevens/", about: "Build each suit up and down from its 7. First to run out of cards wins. 2 to 8 players." },
-  blob: { name: "Blob", path: "blob/", about: "Bid how many tricks you will win, then win exactly that many. 3 to 7 players." },
+  stopbus: { name: "Stop the Bus", path: "play/" },
+  trumps: { name: "Trumps", path: "trumps/" },
+  sevens: { name: "Sevens", path: "sevens/" },
+  blob: { name: "Blob", path: "blob/" },
 };
 // For following a game played with real cards. Nothing here is kept on the server.
 const TRACKERS = {
-  stopbus: { name: "Stop the Bus tracker", path: "tracker/", about: "Record what everyone does and ask the agent what it would play." },
-  blob: { name: "Blob tracker", path: "blob-tracker/", about: "Enter the bids and the tricks, and it keeps the scoreboard." },
+  stopbus: { name: "Stop the Bus tracker", path: "tracker/" },
+  blob: { name: "Blob tracker", path: "blob-tracker/" },
 };
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
 function describe(view) {
@@ -61,7 +62,7 @@ function category(title, entries) {
   menu.append(el("span", "label", title));
   for (const entry of Object.values(entries)) {
     const a = el("a", "game-link"); a.href = entry.path;
-    a.append(el("b", null, entry.name), el("small", null, entry.about));
+    a.append(el("b", null, entry.name));
     menu.append(a);
   }
   main.append(menu);
@@ -69,7 +70,6 @@ function category(title, entries) {
 category("Online games", GAMES);
 category("Game trackers, for a real table", TRACKERS);
 
-Accounts.catchUp().then(changed => { if (changed) Menu.refresh(); });
 const mine = Accounts.phoneGames();
 if (mine.length) {
   const block = el("section", "block tight");
@@ -83,7 +83,7 @@ if (mine.length) {
     row.append(a); block.append(row);
     const drop = () => { Accounts.forgetGame(game.id); row.remove(); if (!block.querySelector("a")) block.remove(); };
     const update = ({ view, money, ended, can_end }) => {
-      Accounts.recordGame(game.id, game.kind, money); Menu.refresh();   // Before dropping it, in case its money has come back
+      Accounts.keep(money && money.you);   // Ending a game gives its money back
       if (ended || (money && money.closed)) { drop(); return; }
       const d = describe(view); title.textContent = GAMES[game.kind].name + " · " + d.where; detail.textContent = d.names;
       if (can_end) row.append(endButton(game, view, money, update));
