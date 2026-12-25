@@ -510,7 +510,6 @@ function renderMenu(actions) {
     if (!confirmNew) { confirmNew = true; render(); return; }
     game = null; dealt = []; livesDraft = null; menuOpen = false; confirmNew = false; advice = { key: null, data: null, error: null }; afterChange();
   }, !game));
-  box.append(button("btn", "All games", () => { location.href = "../"; }));
   box.append(button("btn quiet", "Close", () => { menuOpen = false; confirmNew = false; copied = ""; render(); }));
   actions.append(box);
 }
@@ -521,7 +520,7 @@ function render() {
   const sub = document.getElementById("sub"), undoButton = document.getElementById("undo");
   sub.textContent = ""; undoButton.disabled = true;
 
-  if (!game) { sub.textContent = "New game"; renderSetup(main, actions); }
+  if (!game) { sub.textContent = ""; renderSetup(main, actions); }
   else if (game.finished || !game.round) {
     sub.textContent = "Finished";
     const block = el("section", "block");

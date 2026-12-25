@@ -21,7 +21,7 @@
   <div class="actions" id="actions"></div>
   <footer>
     <span class="status" id="status" role="status"></span>
-    <span class="links"><a id="leave" href="../">All games</a></span>
+    <span class="links"><a id="leave" href="../settings/">Back to settings</a></span>
   </footer>
 </div>
 <script src="../assets/avatar.js"></script>
@@ -30,7 +30,8 @@
 <script src="../assets/room.js"></script>
 <script>
 "use strict";
-// Design the avatar that goes with your account.
+// Design the avatar that goes with your account. Opened from the settings page, or just after
+// creating the account.
 // What is on each tab, and how its little pictures are cropped. A colour is marked by an empty crop
 const TABS = {
   Face: { gender: ["Gender", "all"], skin: ["Skin colour", ""], face: ["Face shape", "head"], nose: ["Nose", "head"], brows: ["Eyebrows", "head"], ears: ["Ears", "head"], details: ["Details", "head"] },
@@ -39,8 +40,9 @@ const TABS = {
   Clothes: { topColour: ["Main colour", ""], patternColour: ["Pattern colour", ""], top: ["Clothes", "all"], pattern: ["Pattern", "body"] },
   Extras: { background: ["Background colour", ""], glasses: ["Glasses", "head"] },
 };
-const me = Accounts.current(), next = Accounts.wayBack(), isNew = params.has("new");
-let saved = me && Avatar.clean(me.look), look = saved;
+const me = Accounts.current(), isNew = params.has("new"), next = Accounts.wayBack() || Accounts.page(isNew ? "" : "settings/");
+const saved = me && Avatar.clean(me.look);
+let look = saved;
 let refreshers = [], waiting = false;   // What redraws the open tab, without losing your place in it
 
 function changed() { return JSON.stringify(look) !== JSON.stringify(saved); }
@@ -89,10 +91,7 @@ function openTab(name) {
 }
 function save() {
   try { Accounts.setLook(me.id, look); } catch (e) { document.getElementById("status").textContent = e.message; return; }
-  saved = look;
-  if (next || isNew) { location.href = next || "../"; return; }
-  Menu.refresh(); refresh();
-  document.getElementById("status").textContent = "Saved.";
+  location.href = next;
 }
 
 if (!me) location.replace(Accounts.page("login/", true));
@@ -101,8 +100,7 @@ else {
   both.append(textButton("btn", "Surprise me", () => { look = Avatar.clean(Avatar.random()); refresh(); }), done);
   document.getElementById("actions").append(both);
   const leave = document.getElementById("leave");
-  if (next) leave.href = next;
-  if (isNew) leave.textContent = "Do this later"; else if (next) leave.textContent = "Back to your game";
+  leave.href = next; leave.textContent = isNew ? "Do this later" : "Back to settings";
   openTab("Face");
 }
 </script>

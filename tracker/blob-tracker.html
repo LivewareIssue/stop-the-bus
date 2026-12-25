@@ -19,7 +19,7 @@
   <div class="actions" id="actions"></div>
   <footer>
     <button class="nav" id="undo" type="button">Undo</button>
-    <span class="links"><a id="fresh" href="#">New game</a><a href="../">All games</a></span>
+    <span class="links"><a id="fresh" href="#">New game</a></span>
   </footer>
 </div>
 <script src="../assets/avatar.js"></script>
@@ -175,7 +175,7 @@ function draw() {
   document.getElementById("undo").hidden = !game.started || editing !== null || showScores;
   document.getElementById("undo").disabled = !game.entries.length;
   document.getElementById("fresh").hidden = !game.started;
-  if (!game.started) { sub.textContent = "New game"; renderSetup(main, actions); return; }
+  if (!game.started) { sub.textContent = ""; renderSetup(main, actions); return; }
 
   const list = hands(), done = list.filter(hand => hand.done), current = list[list.length - 1];
   if (editing) { sub.textContent = "Changing hand " + (editing.index + 1); renderEdit(main, actions); return; }

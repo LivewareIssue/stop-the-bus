@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Settings · Card games</title>
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/menu.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Settings</h1>
+    <span class="sub" id="sub"></span>
+  </header>
+  <main id="main"></main>
+  <div class="actions" id="actions"></div>
+  <footer>
+    <span class="status" id="status" role="status"></span>
+  </footer>
+</div>
+<script src="../assets/avatar.js"></script>
+<script src="../assets/accounts.js"></script>
+<script src="../assets/menu.js"></script>
+<script src="../assets/room.js"></script>
+<script>
+"use strict";
+// What someone can change about their account. Opened by tapping your avatar in the menu.
+const me = Accounts.current(), back = Accounts.wayBack(), main = document.getElementById("main");
+
+function linkButton(text, href) { const a = el("a", "btn", text); a.href = href; return a; }
+if (!me) location.replace(Accounts.page("login/", true));
+else {
+  document.getElementById("sub").textContent = me.name;
+  if (back) main.append(linkButton("Back to your game", back));
+  const block = el("section", "block"), picture = el("div", "big-face");
+  picture.append(Avatar.draw(me.look, { name: "Your avatar" }));
+  block.append(picture, linkButton("Change your avatar", Accounts.page("avatar/", true)));
+  main.append(block);
+  document.getElementById("actions").append(textButton("btn danger", "Log out", () => { Accounts.logOut(); location.replace(Accounts.page("login/", back)); }));
+}
+</script>
+</body>
+</html>

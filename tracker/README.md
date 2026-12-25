@@ -13,11 +13,11 @@ A small site for playing card games on phones, served by one AWS Lambda function
 - **The Blob tracker** (`blob-tracker/`) keeps score for a real game of Blob. You enter the bids
   and the tricks, and it works out the blobs. It uses the same scoreboard as the online game, and
   has the same choices about the hands.
-- **Accounts** (`login/`, `account/`, `avatar/`) give people a name, a cartoon avatar and some
-  pretend money. There are no passwords, and nobody needs an account unless a game is for money.
-  They are kept in the browser for now; `TODO.md` has the plan for a database.
+- **Accounts** (`login/`, `account/`, `settings/`, `avatar/`) give people a name, a cartoon
+  avatar and some pretend money. There are no passwords, and nobody needs an account unless a
+  game is for money. They are kept in the browser for now; `TODO.md` has the plan for a database.
 - The home page lists these, and the games the phone has taken part in, so a game in progress
-  can be picked up again.
+  can be picked up again. The menu goes straight to the latest one.
 
 ## Adding a game
 

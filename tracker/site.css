@@ -78,6 +78,7 @@ button:disabled { opacity: .45; cursor: default; }
 .btn { background: var(--panel); border: 2px solid var(--line); border-radius: 12px; padding: 10px 12px; min-height: 48px; font-weight: 600; text-align: center; }
 .btn.on { border-color: var(--accent); background: var(--accent-soft); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.danger { background: var(--card-red); border-color: var(--card-red); color: #fff; }
 .btn.quiet { border-width: 1px; font-weight: 500; }
 .ranks { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
 .suits { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
@@ -211,14 +212,11 @@ footer .links { display: flex; gap: 14px; margin-left: auto; }
 .colour::-webkit-color-swatch-wrapper { padding: 0; }
 .colour::-webkit-color-swatch { border: none; border-radius: 7px; }
 .colour::-moz-color-swatch { border: none; border-radius: 7px; }
-.avatar-link { flex-direction: row; align-items: center; gap: 12px; padding: 10px 14px; }
-.avatar-link .avatar { width: 54px; flex: none; }
-.avatar-link span:last-child { display: flex; flex-direction: column; min-width: 0; }
 
 /* --- Accounts and money --- */
 a.btn { display: block; color: inherit; text-decoration: none; }
 a.btn.primary { color: var(--accent-ink); }
-.login-face { width: 132px; margin: 0 auto; }
+.big-face { width: 132px; margin: 0 auto; }
 .playing-as { display: flex; align-items: center; gap: 10px; }
 .playing-as .face { width: 40px; }
 .playing-as .sub { margin-left: auto; }

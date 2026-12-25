@@ -41,7 +41,7 @@ function drawLogin(main, actions) {
   for (const person of people) { const option = el("option", null, person.name); option.value = person.id; choice.append(option); }
   choice.value = picked ? picked.id : "";
   choice.addEventListener("change", () => { picked = people.find(p => p.id === choice.value) || null; draw(); document.getElementById("who").focus(); });
-  if (picked) { const face = el("div", "login-face"); face.append(Avatar.draw(picked.look, { name: picked.name + "’s avatar" })); block.append(face); }
+  if (picked) { const face = el("div", "big-face"); face.append(Avatar.draw(picked.look, { name: picked.name + "’s avatar" })); block.append(face); }
   block.append(label, choice); main.append(block);
   actions.append(textButton("btn primary", "Log in", () => attempt(() => { Accounts.use(picked.id); location.href = next || "../"; }), !picked));
   actions.append(textButton("btn", "Create a new account", () => { creating = true; draw(); }));

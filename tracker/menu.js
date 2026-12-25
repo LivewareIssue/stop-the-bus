@@ -7,6 +7,7 @@
 //   Menu.backTo          the address of the game being played, for the pages the menu opens
 const Menu = (() => {
 let figures;
+let current;   // The game still going on this phone, or null. Not known until the menu has been opened
 const bar = make("div", "bar"), sheet = make("dialog", "sheet");
 sheet.setAttribute("aria-label", "Menu");
 
@@ -16,7 +17,10 @@ function iconButton(label, lines, onTap) {
   b.innerHTML = `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="${lines}"/></svg>`;
   b.addEventListener("click", onTap); return b;
 }
-const burger = iconButton("Menu", "M2 5 H20 M2 11 H20 M2 17 H20", () => { fill(); sheet.showModal(); });
+const burger = iconButton("Menu", "M2 5 H20 M2 11 H20 M2 17 H20", () => {
+  fill(); sheet.showModal();
+  if (!Menu.backTo) Accounts.currentGame().then(game => { current = game; drawCurrent(); });
+});
 
 function drawBar() {
   const account = figures === undefined ? Accounts.current() : figures && Accounts.get(figures.account);
@@ -47,18 +51,30 @@ function links(title, entries) {
   for (const [text, path] of entries) { const a = make("a", null, text); a.href = Accounts.page(path, Menu.backTo); nav.append(a); }
   return nav;
 }
+// On a game's own page that game is the current one, so there is nowhere to go but back to it
+const currentLink = make("a");
+currentLink.addEventListener("click", event => { if (Menu.backTo) { event.preventDefault(); sheet.close(); } });
+function drawCurrent() {
+  const game = Menu.backTo ? Accounts.phoneGames()[0] : current;
+  currentLink.replaceChildren("Current game", make("small", null, game ? Accounts.GAMES[game.kind][0] : game === null ? "None" : ""));
+  if (game) currentLink.href = Accounts.gamePage(game); else currentLink.removeAttribute("href");
+}
+function gameLinks() {
+  const nav = links("Games", [["All games", ""]]);
+  nav.firstChild.after(currentLink); drawCurrent(); return nav;
+}
 function fill() {
   const account = Accounts.current(), inside = make("div", "sheet-in"), top = make("div", "sheet-top"), who = make("div", "sheet-who");
   if (account) {
-    const change = make("a", null, "Change your avatar"); change.href = Accounts.page("avatar/", Menu.backTo);
-    who.append(make("b", null, account.name), change);
-    top.append(Avatar.draw(account.look, { crop: "head" }));
+    const settings = make("a", "sheet-face"); settings.href = Accounts.page("settings/", Menu.backTo);
+    settings.append(Avatar.draw(account.look, { name: "Settings", crop: "head" }));
+    who.append(make("b", null, account.name)); top.append(settings);
   } else who.append(make("b", null, "Not logged in"));
   top.append(who, iconButton("Close the menu", "M4 4 L18 18 M18 4 L4 18", () => sheet.close()));
   inside.append(top);
-  const everyone = ["Everyone’s balances", "account/?tab=everyone"], home = ["All games", ""];
-  if (account) inside.append(standing(account), links("History", [["Game history", "account/?tab=games"], ["Loan history", "account/?tab=loans"], everyone]), links(null, [home, ["Switch account", "login/"]]));
-  else inside.append(links(null, [["Log in", "login/"], ["Create a new account", "login/?new=1"]]), links("History", [everyone]), links(null, [home]));
+  const everyone = ["Everyone’s balances", "account/?tab=everyone"];
+  if (account) inside.append(standing(account), gameLinks(), links("History", [["Game history", "account/?tab=games"], ["Loan history", "account/?tab=loans"], everyone]));
+  else inside.append(links(null, [["Log in", "login/"], ["Create a new account", "login/?new=1"]]), gameLinks(), links("History", [everyone]));
   sheet.replaceChildren(inside);
 }
 function refresh() { drawBar(); if (sheet.open) fill(); }

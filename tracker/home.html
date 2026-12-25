@@ -27,7 +27,7 @@
 <script src="assets/menu.js"></script>
 <script>
 "use strict";
-// The front page: who is logged in, the games on offer, and the games this phone has taken part in.
+// The front page: the games on offer, and the games this phone has taken part in.
 if (new URLSearchParams(location.search).has("anonymous")) { try { Accounts.playAnonymously(); Menu.refresh(); } catch (e) { /* asked again next time */ } }
 else if (!Accounts.current() && !Accounts.isAnonymous()) location.replace("login/");
 const GAMES = {
@@ -42,28 +42,6 @@ const TRACKERS = {
   blob: { name: "Blob tracker", path: "blob-tracker/", about: "Enter the bids and the tricks, and it keeps the scoreboard." },
 };
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
-function recall(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
-
-// Games remembered on this phone, newest first. Older Stop the Bus games only left their key.
-function rememberedGames() {
-  let list = [];
-  try { list = JSON.parse(recall("stb-games") || "[]"); } catch (e) { list = []; }
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key.startsWith("stb-key-")) continue;
-      const id = key.slice(8);
-      if (id && id !== "null" && !list.some(g => g.id === id)) list.push({ id, key: localStorage.getItem(key), kind: "stopbus", at: 0 });
-    }
-  } catch (e) { /* storage unavailable */ }
-  return list.filter(g => g && g.id && g.key && GAMES[g.kind]).slice(0, 8);
-}
-function forget(id) {
-  try {
-    localStorage.removeItem("stb-key-" + id);
-    localStorage.setItem("stb-games", JSON.stringify(JSON.parse(recall("stb-games") || "[]").filter(g => g.id !== id)));
-  } catch (e) { /* not essential */ }
-}
 function describe(view) {
   const names = (view.seats ? view.seats.map(s => s.name) : view.people).join(", ");
   let where = "";
@@ -90,16 +68,11 @@ function category(title, entries) {
   }
   main.append(menu);
 }
-{
-  const me = Accounts.current(), link = el("a", "game-link avatar-link"), text = el("span"); link.href = me ? "avatar/" : "login/";
-  text.append(el("b", null, me ? me.name : "Playing anonymously"), el("small", null, me ? "Change your avatar" : "Log in to play for pretend money"));
-  link.append(me ? Avatar.draw(me.look) : Avatar.initial("?"), text); main.append(link);
-}
 category("Online games", GAMES);
 category("Game trackers, for a real table", TRACKERS);
 
 Accounts.catchUp().then(changed => { if (changed) Menu.refresh(); });
-const mine = rememberedGames();
+const mine = Accounts.phoneGames();
 if (mine.length) {
   const block = el("section", "block tight");
   block.append(el("span", "label", "Your games on this phone"));
@@ -109,14 +82,12 @@ if (mine.length) {
     const title = el("b", null, GAMES[game.kind].name), detail = el("small", null, "Checking…");
     a.append(title, el("span", "go", "Open"), detail);
     block.append(a);
-    fetch("api/game", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "state", game: game.id, key: game.key }) })
-      .then(r => r.json().then(body => ({ ok: r.ok, status: r.status, body })))
-      .then(({ ok, status, body }) => {
-        if (ok && body.view) { const d = describe(body.view); title.textContent = GAMES[game.kind].name + " · " + d.where; detail.textContent = d.names; }
-        else if (status === 400) { forget(game.id); a.remove(); if (!block.querySelector("a")) block.remove(); }
-        else detail.textContent = "Could not check this game just now.";
-      })
-      .catch(() => { detail.textContent = "Could not check this game just now."; });
+    Accounts.askAfter(game.id, game.key).then(({ view }) => {
+      const d = describe(view); title.textContent = GAMES[game.kind].name + " · " + d.where; detail.textContent = d.names;
+    }).catch(e => {
+      if (!/does not exist|not for this game/.test(e.message)) { detail.textContent = "Could not check this game just now."; return; }
+      Accounts.forgetGame(game.id); a.remove(); if (!block.querySelector("a")) block.remove();
+    });
   }
 }
 </script>

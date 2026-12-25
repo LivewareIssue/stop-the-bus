@@ -84,6 +84,8 @@ function use(id) {
 function current() { return get(chosen()); }
 function isAnonymous() { return chosen() === ANONYMOUS; }
 
+function logOut() { try { localStorage.removeItem(CURRENT); } catch (e) { /* it never remembered anyone */ } }
+
 function create(name) {
   const tidy = name.trim().replace(/\s+/g, " ").slice(0, MAX_NAME);
   if (!tidy) throw new Error("Type a name first.");
@@ -133,15 +135,51 @@ async function catchUp(open) {
   for (const account of all()) for (const game of account.games.filter(g => !g.ended && g.id !== open)) {
     let key = null;
     try { key = localStorage.getItem("stb-key-" + game.id); } catch (e) { /* storage unavailable */ }
-    try {
-      const response = await fetch(new URL("api/game", SITE), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "state", game: game.id, key }) });
-      const data = await response.json();
-      if (response.ok) recordGame(game.id, game.kind, data.money);
-      else if (/does not exist/.test(data.error)) add([{ t: "ended", who: account.id, game: game.id, n: game.n, kind: game.kind, won: game.cost, pot: 0, refunded: true, at: Date.now() }]);
-    } catch (e) { /* no connection: ask again next time */ }
+    try { recordGame(game.id, game.kind, (await askAfter(game.id, key)).money); }
+    catch (e) {   // With no connection, it asks again next time
+      if (/does not exist/.test(e.message)) add([{ t: "ended", who: account.id, game: game.id, n: game.n, kind: game.kind, won: game.cost, pot: 0, refunded: true, at: Date.now() }]);
+    }
   }
   return read().length !== before;
 }
+
+/* ---------- the games this phone has a place in, whoever is logged in ---------- */
+// Newest first. Older Stop the Bus games only left their key
+function phoneGames() {
+  let list = [];
+  try {
+    list = JSON.parse(localStorage.getItem("stb-games") || "[]");
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i), id = key.slice(8);
+      if (key.startsWith("stb-key-") && id && id !== "null" && !list.some(g => g.id === id)) list.push({ id, key: localStorage.getItem(key), kind: "stopbus", at: 0 });
+    }
+  } catch (e) { /* storage unavailable */ }
+  return list.filter(g => g && g.id && g.key && GAMES[g.kind]).slice(0, 8);
+}
+function forgetGame(id) {
+  try {
+    localStorage.removeItem("stb-key-" + id);
+    localStorage.setItem("stb-games", JSON.stringify(JSON.parse(localStorage.getItem("stb-games") || "[]").filter(g => g.id !== id)));
+  } catch (e) { /* not essential */ }
+}
+// The server's answer about a game. Throws what it said if there is a problem
+async function askAfter(id, key) {
+  const response = await fetch(new URL("api/game", SITE), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "state", game: id, key }) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+// The latest one that is still going, or null
+async function currentGame() {
+  for (const game of phoneGames()) {
+    try {
+      const { view, money } = await askAfter(game.id, game.key);
+      if (view.phase !== "game_over" && !(money && money.closed)) return game;
+    } catch (e) { /* the server no longer has it, or there is no connection */ }
+  }
+  return null;
+}
+function gamePage(game) { return page(GAMES[game.kind][1] + "?g=" + encodeURIComponent(game.id)); }
 
 /* ---------- days ---------- */
 // Days end at 6am in the UK. Returns midnight UTC on the date something counts towards
@@ -166,5 +204,5 @@ function wayBack() {
   try { const url = new URL(asked, location.href); return url.href.startsWith(SITE.href) ? url.href : null; } catch (e) { return null; }
 }
 
-return { GAMES, LOAN, MAX_NAME, all, get, current, isAnonymous, use, playAnonymously: () => use(ANONYMOUS), create, setLook, repay, recordGame, catchUp, day, dayName, page, wayBack };
+return { GAMES, LOAN, MAX_NAME, all, get, current, isAnonymous, use, playAnonymously: () => use(ANONYMOUS), logOut, create, setLook, repay, recordGame, catchUp, phoneGames, forgetGame, askAfter, currentGame, gamePage, day, dayName, page, wayBack };
 })();

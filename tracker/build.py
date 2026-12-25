@@ -33,6 +33,7 @@ SITE_FILES: tuple[str, ...] = (
     "avatar.html",
     "login.html",
     "account.html",
+    "settings.html",
     "site.css",
     "menu.css",
     "room.js",

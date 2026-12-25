@@ -220,9 +220,7 @@ function introduction(forMoney) {
 function memberUrl(game, key) { return "?g=" + encodeURIComponent(game) + "&k=" + encodeURIComponent(key); }
 
 function renderCreate(main, actions) {
-  document.getElementById("sub").textContent = "New game";
   const block = el("section", "block");
-  block.append(el("span", "label", "New game"));
   block.append(el("p", "note", PAGE.blurb + " Everyone plays on their own phone. You get one link to send to the other players, and you choose how many agents sit in."));
   nameField(block, lobby.money);
   for (const setting of PAGE.settings || []) block.append(settingRow(setting, lobby.settings[setting.id], v => { lobby.settings[setting.id] = v; render(); }));
@@ -314,7 +312,6 @@ function render() {
   main.textContent = ""; actions.textContent = "";
   const status = document.getElementById("status");
   status.textContent = problem; status.className = "status" + (problem ? " warn" : "");
-  document.getElementById("again").hidden = !GAME;
 
   if (!GAME) renderCreate(main, actions);
   else if (!KEY) { if (JOIN) renderJoin(main, actions); else actions.append(el("p", "wait", "This link is missing its key. Ask for the invitation link again.")); }

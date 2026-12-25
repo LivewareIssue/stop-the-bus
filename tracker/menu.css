@@ -16,14 +16,16 @@ header:has(.sub:empty) .bar { grid-row: 1; }
 .sheet::backdrop { background: rgba(8, 13, 20, .55); }
 .sheet-in { min-height: 100%; padding: calc(12px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; }
 .sheet-top { display: flex; align-items: center; gap: 12px; }
-.sheet-top .avatar { width: 56px; flex: none; }
+.sheet-face { width: 64px; flex: none; border-radius: 50%; }
 .sheet-who { flex: 1; min-width: 0; }
 .sheet-who b { display: block; font-size: 1.1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sheet a { color: var(--accent); }
-.sheet .burger { flex: none; align-self: flex-start; margin: -4px -8px 0 0; }
+.sheet .burger { flex: none; margin-right: -8px; }
 .sheet-links { display: flex; flex-direction: column; gap: 8px; }
 .sheet-links a { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; color: var(--ink); font-weight: 600; text-decoration: none; }
-.sheet-links a::after { content: "›"; color: var(--muted); font-size: 1.2rem; line-height: 1; }
+.sheet-links small { margin-left: auto; padding: 0 8px; font-size: .85rem; font-weight: 400; color: var(--muted); }
+.sheet-links a:not([href]) { color: var(--muted); }
+.sheet-links a:not([href]) small { padding-right: 0; }
+.sheet-links a[href]::after { content: "›"; color: var(--muted); font-size: 1.2rem; line-height: 1; }
 .sheet a:focus-visible, .burger:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 @media (prefers-reduced-motion: no-preference) {
   .sheet[open] { animation: sheet-in .18s ease-out; }

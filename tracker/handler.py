@@ -10,9 +10,9 @@ It serves a home page, the online games, the table trackers, and people's accoun
 - `tracker.html` is for following a real game of Stop the Bus. Its endpoint `api/advise` asks
   the rules-based SimpleAgent what it would do with a hand and keeps no state.
 - `blob-tracker.html` keeps score for a real game of Blob, entirely in the browser.
-- `login.html`, `account.html` and `avatar.html` are for people's accounts. Those are kept in
-  each browser for now, by `accounts.js`. The server only works out what a game played for
-  pretend money costs, in `money.py`.
+- `login.html`, `account.html`, `settings.html` and `avatar.html` are for people's accounts. Those
+  are kept in each browser for now, by `accounts.js`. The server only works out what a game
+  played for pretend money costs, in `money.py`.
 
 Every request must start with the secret path segment in TRACKER_TOKEN, so the function URL
 on its own is not enough to reach any of it.
@@ -55,6 +55,7 @@ PAGES: dict[str, str] = {
     "avatar": (HERE / "avatar.html").read_text(encoding="utf-8"),
     "login": (HERE / "login.html").read_text(encoding="utf-8"),
     "account": (HERE / "account.html").read_text(encoding="utf-8"),
+    "settings": (HERE / "settings.html").read_text(encoding="utf-8"),
 }
 # Files the pages load, with their content types
 ASSETS: dict[str, tuple[str, str]] = {
