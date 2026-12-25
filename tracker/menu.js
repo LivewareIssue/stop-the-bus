@@ -1,0 +1,74 @@
+"use strict";
+// The top bar and the menu, on every page. Loaded after avatar.js and accounts.js, and before the
+// page's own script. It adds itself to the page's <header>.
+//   Menu.show(figures)   what the bar shows beside the menu button. Left alone, it is the balance of
+//                        whoever is logged in. null is nothing, and { pot, account } is for a game
+//   Menu.refresh()       draw it again, after an account has changed
+//   Menu.backTo          the address of the game being played, for the pages the menu opens
+const Menu = (() => {
+let figures;
+const bar = make("div", "bar"), sheet = make("dialog", "sheet");
+sheet.setAttribute("aria-label", "Menu");
+
+function make(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+function iconButton(label, lines, onTap) {
+  const b = make("button", "burger"); b.type = "button"; b.setAttribute("aria-label", label);
+  b.innerHTML = `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="${lines}"/></svg>`;
+  b.addEventListener("click", onTap); return b;
+}
+const burger = iconButton("Menu", "M2 5 H20 M2 11 H20 M2 17 H20", () => { fill(); sheet.showModal(); });
+
+function drawBar() {
+  const account = figures === undefined ? Accounts.current() : figures && Accounts.get(figures.account);
+  bar.replaceChildren();
+  if (figures && figures.pot != null) bar.append(make("span", "bar-pot", "Pot " + Money.brief(figures.pot)));
+  if (account) {
+    const balance = make("b", "bar-balance", Money.full(account.balance));
+    balance.setAttribute("role", "img"); balance.setAttribute("aria-label", "Your balance: " + Money.full(account.balance)); bar.append(balance);
+  }
+  bar.append(burger);
+}
+
+// The balance, what is owed, and how far up or down that leaves someone
+function standing(account) {
+  const list = make("dl", "standing");
+  const row = (name, value, cls) => list.append(make("dt", cls, name), make("dd", cls, value));
+  row("Balance", Money.full(account.balance), "first");
+  row("Owed to the bank", Money.full(account.owed));
+  row("Overall", Money.change(account.overall));
+  list.lastChild.className = tone(account.overall);
+  return list;
+}
+function tone(pennies) { return pennies > 0 ? "up" : pennies < 0 ? "down" : ""; }
+
+function links(title, entries) {
+  const nav = make("nav", "sheet-links");
+  if (title) nav.append(make("span", "label", title));
+  for (const [text, path] of entries) { const a = make("a", null, text); a.href = Accounts.page(path, Menu.backTo); nav.append(a); }
+  return nav;
+}
+function fill() {
+  const account = Accounts.current(), inside = make("div", "sheet-in"), top = make("div", "sheet-top"), who = make("div", "sheet-who");
+  if (account) {
+    const change = make("a", null, "Change your avatar"); change.href = Accounts.page("avatar/", Menu.backTo);
+    who.append(make("b", null, account.name), change);
+    top.append(Avatar.draw(account.look, { crop: "head" }));
+  } else who.append(make("b", null, "Not logged in"));
+  top.append(who, iconButton("Close the menu", "M4 4 L18 18 M18 4 L4 18", () => sheet.close()));
+  inside.append(top);
+  const everyone = ["Everyone’s balances", "account/?tab=everyone"], home = ["All games", ""];
+  if (account) inside.append(standing(account), links("History", [["Game history", "account/?tab=games"], ["Loan history", "account/?tab=loans"], everyone]), links(null, [home, ["Switch account", "login/"]]));
+  else inside.append(links(null, [["Log in", "login/"], ["Create a new account", "login/?new=1"]]), links("History", [everyone]), links(null, [home]));
+  sheet.replaceChildren(inside);
+}
+function refresh() { drawBar(); if (sheet.open) fill(); }
+
+sheet.addEventListener("click", event => { if (event.target === sheet) sheet.close(); });   // Beside the menu
+document.querySelector("header").append(bar); document.body.append(sheet);
+drawBar();
+// The history can change in another tab, or while the browser had this page set aside
+window.addEventListener("storage", refresh);
+window.addEventListener("pageshow", event => { if (event.persisted) { sheet.close(); refresh(); } });
+
+return { backTo: null, show(next) { figures = next; refresh(); }, refresh, standing, tone };
+})();

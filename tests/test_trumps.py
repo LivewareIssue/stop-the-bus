@@ -68,6 +68,7 @@ def started(players: int, hands: list[list[str]], **fields: Any) -> dict[str, An
         phase="play",
         status=[trumps.IN] * players,
         used_dog=[False] * players,
+        hands_in=[1] * players,
         hand_size=max(len(hand) for hand in hands),
         hand_number=1,
         dealer=players - 1,

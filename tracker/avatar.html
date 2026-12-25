@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Your avatar · Card games</title>
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/menu.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Your avatar</h1>
+    <span class="sub" id="sub"></span>
+  </header>
+  <section class="avatar-stage" id="stage" aria-label="Preview"></section>
+  <div class="options tabs avatar-tabs" id="tabs"></div>
+  <main id="main"></main>
+  <div class="actions" id="actions"></div>
+  <footer>
+    <span class="status" id="status" role="status"></span>
+    <span class="links"><a id="leave" href="../">All games</a></span>
+  </footer>
+</div>
+<script src="../assets/avatar.js"></script>
+<script src="../assets/accounts.js"></script>
+<script src="../assets/menu.js"></script>
+<script src="../assets/room.js"></script>
+<script>
+"use strict";
+// Design the avatar that goes with your account.
+// What is on each tab, and how its little pictures are cropped. A colour is marked by an empty crop
+const TABS = {
+  Face: { gender: ["Gender", "all"], skin: ["Skin colour", ""], face: ["Face shape", "head"], nose: ["Nose", "head"], brows: ["Eyebrows", "head"], ears: ["Ears", "head"], details: ["Details", "head"] },
+  Hair: { hairColour: ["Hair colour", ""], hair: ["Hair style", "all"] },
+  Beard: { hairColour: ["Hair and beard colour", ""], beard: ["Beard", "head"] },
+  Clothes: { topColour: ["Main colour", ""], patternColour: ["Pattern colour", ""], top: ["Clothes", "all"], pattern: ["Pattern", "body"] },
+  Extras: { background: ["Background colour", ""], glasses: ["Glasses", "head"] },
+};
+const me = Accounts.current(), next = Accounts.wayBack(), isNew = params.has("new");
+let saved = me && Avatar.clean(me.look), look = saved;
+let refreshers = [], waiting = false;   // What redraws the open tab, without losing your place in it
+
+function changed() { return JSON.stringify(look) !== JSON.stringify(saved); }
+function choose(part, value) { look = { ...look, [part]: value }; soon(); }
+// Dragging about in the colour picker sends far more changes than there is any need to draw
+function soon() { if (!waiting) { waiting = true; requestAnimationFrame(() => { waiting = false; refresh(); }); } }
+
+function figure(cls, picture, caption) { const f = el("figure", cls); f.append(picture, el("figcaption", null, caption)); return f; }
+function refresh() {
+  document.getElementById("stage").replaceChildren(figure("large", Avatar.draw(look, { name: "Your avatar" }), me.name), figure("", Avatar.bot("An agent’s avatar"), "Agents"));
+  for (const redraw of refreshers) redraw();
+  document.getElementById("save").disabled = !changed() && !isNew;
+  document.getElementById("status").textContent = "";
+}
+
+function colourRow(part, title) {
+  const row = el("div", "field"), label = el("label", null, title), input = el("input", "colour");
+  input.type = "color"; input.id = label.htmlFor = "colour-" + part;
+  input.addEventListener("input", () => choose(part, input.value));
+  refreshers.push(() => { if (input.value !== look[part]) input.value = look[part]; });
+  row.append(label, input); return row;
+}
+function optionRow(part, title, crop) {
+  const row = el("div", "looks"); row.setAttribute("role", "group"); row.setAttribute("aria-label", title);
+  for (const [id, label] of Avatar.CHOICES[part]) {
+    const b = button("look", () => choose(part, id));
+    refreshers.push(() => { b.setAttribute("aria-pressed", String(look[part] === id)); b.replaceChildren(Avatar.draw({ ...look, [part]: id }, { crop }), el("span", null, label)); });
+    row.append(b);
+  }
+  return row;
+}
+function openTab(name) {
+  refreshers = [];
+  const main = document.getElementById("main");
+  document.getElementById("tabs").replaceChildren(...Object.keys(TABS).map(other => {
+    const b = textButton("btn" + (other === name ? " on" : ""), other, () => openTab(other)); b.setAttribute("aria-pressed", String(other === name)); return b;
+  }));
+  main.replaceChildren();
+  const parts = Object.entries(TABS[name]), colours = el("section", "block");
+  for (const [part, [title, crop]] of parts) if (!crop) colours.append(colourRow(part, title));
+  main.append(colours);
+  for (const [part, [title, crop]] of parts) if (crop) {
+    const block = el("section", "block"); block.append(el("span", "label", title), optionRow(part, title, crop)); main.append(block);
+  }
+  main.scrollTop = 0; refresh();
+}
+function save() {
+  try { Accounts.setLook(me.id, look); } catch (e) { document.getElementById("status").textContent = e.message; return; }
+  saved = look;
+  if (next || isNew) { location.href = next || "../"; return; }
+  Menu.refresh(); refresh();
+  document.getElementById("status").textContent = "Saved.";
+}
+
+if (!me) location.replace(Accounts.page("login/", true));
+else {
+  const both = el("div", "two"), done = textButton("btn primary", "Save", save); done.id = "save";
+  both.append(textButton("btn", "Surprise me", () => { look = Avatar.clean(Avatar.random()); refresh(); }), done);
+  document.getElementById("actions").append(both);
+  const leave = document.getElementById("leave");
+  if (next) leave.href = next;
+  if (isNew) leave.textContent = "Do this later"; else if (next) leave.textContent = "Back to your game";
+  openTab("Face");
+}
+</script>
+</body>
+</html>

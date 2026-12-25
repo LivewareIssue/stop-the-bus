@@ -7,6 +7,7 @@
 <link rel="icon" href="data:,">
 <title>Blob</title>
 <link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/menu.css">
 </head>
 <body>
 <div class="app">
@@ -21,6 +22,9 @@
     <span class="links"><a id="again" href="./">New game</a><a href="../">All games</a></span>
   </footer>
 </div>
+<script src="../assets/avatar.js"></script>
+<script src="../assets/accounts.js"></script>
+<script src="../assets/menu.js"></script>
 <script src="../assets/room.js"></script>
 <script src="../assets/tricks.js"></script>
 <script src="../assets/blob.js"></script>
@@ -43,7 +47,7 @@ function renderSeats(main) {
     if (s.card) did.append(chip(s.card));
     did.append(el("span", s.bid === null ? "dim" : null, bidText(s)));
     if (view.dealer === seat) did.append(el("span", "tag calm", "dealer"));
-    row.append(who, did); table.append(row);
+    row.append(face(seat), who, did); table.append(row);
   }
   main.append(table);
 }

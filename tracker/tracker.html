@@ -107,6 +107,7 @@ input[type="text"], select { font: inherit; color: var(--ink); background: var(-
 .err { margin: 0; color: var(--warn); font-size: .9rem; font-weight: 600; }
 textarea { width: 100%; min-height: 90px; font: .78rem/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
 </style>
+<link rel="stylesheet" href="../assets/menu.css">
 </head>
 <body>
 <div class="app">
@@ -118,9 +119,12 @@ textarea { width: 100%; min-height: 90px; font: .78rem/1.4 ui-monospace, "SF Mon
   <div class="actions" id="actions"></div>
   <footer>
     <button class="nav" id="undo" type="button">Undo</button>
-    <button class="nav" id="menu" type="button">Menu</button>
+    <button class="nav" id="menu" type="button">Options</button>
   </footer>
 </div>
+<script src="../assets/avatar.js"></script>
+<script src="../assets/accounts.js"></script>
+<script src="../assets/menu.js"></script>
 <script>
 "use strict";
 const SUITS = { S: ["♠︎", "spades", false], H: ["♥︎", "hearts", true], D: ["♦︎", "diamonds", true], C: ["♣︎", "clubs", false] };
@@ -492,7 +496,7 @@ function closeRound() {
 
 function renderMenu(actions) {
   const box = el("div", "menu");
-  box.append(el("h2", null, "Menu"));
+  box.append(el("h2", null, "Options"));
   box.append(button("btn", "Copy the game log", () => {
     const text = JSON.stringify(game);
     const shown = () => { copied = text; render(); };
@@ -524,7 +528,7 @@ function render() {
     block.append(el("span", "label", "Final lives"));
     game.players.forEach(p => { const row = el("div", "field"); row.append(el("span", null, p.name), el("span", "sub", lives(p.lives))); block.append(row); });
     main.append(block);
-    if (!menuOpen) actions.append(el("p", "note", "Use the menu to copy the game log or start a new game."));
+    if (!menuOpen) actions.append(el("p", "note", "Use Options to copy the game log or start a new game."));
   }
   else if (!game.round.start) { sub.textContent = "Round " + game.round.n; undoButton.disabled = true; renderDeal(main, actions); }
   else {

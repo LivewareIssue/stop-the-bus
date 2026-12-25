@@ -7,6 +7,7 @@
 <link rel="icon" href="data:,">
 <title>Sevens</title>
 <link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/menu.css">
 </head>
 <body>
 <div class="app">
@@ -21,6 +22,9 @@
     <span class="links"><a id="again" href="./">New game</a><a href="../">All games</a></span>
   </footer>
 </div>
+<script src="../assets/avatar.js"></script>
+<script src="../assets/accounts.js"></script>
+<script src="../assets/menu.js"></script>
 <script src="../assets/room.js"></script>
 <script>
 "use strict";
@@ -47,7 +51,7 @@ function renderPlayers(main) {
   for (let step = 1; step < n; step++) {
     const seat = (view.you + step) % n, s = view.seats[seat];
     const box = el("div", "player" + (view.phase === "play" && view.turn === seat ? " turn" : ""));
-    box.append(el("b", null, s.name), el("span", null, cards(s.cards)), lastMove(seat));
+    box.append(face(seat), el("b", null, s.name), el("span", null, cards(s.cards)), lastMove(seat));
     row.append(box);
   }
   main.append(row);

@@ -1,5 +1,6 @@
 "use strict";
-// Shared by every online game on the site: cards, talking to the server, and the waiting room.
+// Shared by every online game on the site: cards, talking to the server, the waiting room, and the
+// money if a game is played for it. Loaded after avatar.js, accounts.js and menu.js.
 //
 // A game's page loads this file, then calls startRoom() with a description of the game:
 //   kind        the game's name on the server, e.g. "trumps"
@@ -33,7 +34,9 @@ let PAGE = null;            // the game description passed to startRoom
 let view = null;            // the latest view of the game from the server
 let busy = false;           // a request that changes the game is on its way
 let problem = "";           // last error, shown in the footer
-let lobby = { name: recall(NAME_KEY) || "", bots: 2, settings: {} };
+let looks = [];             // everyone's avatar, by seat, or null for a person without one
+let money = null;           // the pot and what this seat has paid and won, if the game is for money
+let lobby = { name: Accounts.current() ? Accounts.current().name : recall(NAME_KEY) || "", bots: 2, settings: {}, money: params.has("money"), agentsPay: false };
 let polls = 0, pollTimer = null, shared = "";
 let agentIn = null;         // seconds until an agent plays, or null if none is about to
 
@@ -96,6 +99,13 @@ function settingRow(setting, value, onChange) {
   return row;
 }
 
+// The picture beside a player's name
+function pictureOf(look, name, agent) {
+  const n = agent ? Avatar.bot() : look ? Avatar.draw(look, { crop: "head" }) : Avatar.initial(name);
+  n.classList.add("face"); return n;
+}
+function face(seat) { const s = view.seats[seat]; return pictureOf(looks[seat], s.name, s.kind === "bot"); }
+
 /* ---------- talking to the server ---------- */
 async function api(body) {
   let wait = 400;
@@ -114,12 +124,18 @@ async function api(body) {
     return data;
   }
 }
+// Keep the latest answer about the game, and pass on what it says about money to the account
+function take(data) {
+  view = data.view; looks = data.looks; money = data.money || null;
+  Accounts.recordGame(GAME, PAGE.kind, money);
+  Menu.show(money && { pot: money.game ? money.pot : null, account: money.account });
+}
 async function send(body) {
   if (busy) return;
   busy = true; problem = ""; render();
   try {
     const data = await api(Object.assign({ game: GAME, key: KEY }, body));
-    if (data.view) { view = data.view; agentIn = data.agent_in ?? null; }
+    if (data.view) { agentIn = data.agent_in ?? null; take(data); }
   } catch (e) { problem = e.message; }
   busy = false; polls = 0; render();
 }
@@ -129,13 +145,13 @@ async function refresh() {
   try {
     const data = await api({ op: "state", game: GAME, key: KEY, version: view ? view.version : null });
     agentIn = data.agent_in ?? null;
-    if (data.view) { view = data.view; polls = 0; problem = ""; render(); }
+    if (data.view) { polls = 0; problem = ""; take(data); render(); }
     else if (problem) { problem = ""; render(); }
   } catch (e) { problem = e.message; agentIn = null; render(); }
 }
 // Ask again only while something can change without us: another person's move or arrival.
 function waitingOnSomeoneElse() {
-  if (!view) return false;
+  if (!view || (money && money.closed)) return false;
   return view.phase === "lobby" || PAGE.waiting(view);
 }
 function schedulePoll() {
@@ -147,12 +163,59 @@ function schedulePoll() {
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && GAME && KEY && PAGE) { polls = 0; refresh().then(schedulePoll); } });
 
+/* ---------- money ---------- */
+// What a game costs, in words. The amounts are set in money.py
+const PRICES = {
+  sevens: () => "10p to start and 5p a knock.",
+  blob: () => "20p to start and 5p a blob.",
+  trumps: () => "10p for each hand you’re in, and free on a dog’s chance.",
+  stopbus: lives => "20p a life" + (lives ? ", so " + Money.brief(20 * lives) + " to join." : " to join."),
+};
+function pricesText(lives) { return PRICES[PAGE.kind](lives) + " The winner takes the lot."; }
+function agentsText(play) { return play ? "The bank pays for the agents, and keeps the pot if one wins." : "Agents don’t pay. If one wins, everyone gets their money back."; }
+const ON_OFF = [["Off", false], ["On", true]];
+function loginButton(text, back) { return textButton("btn primary", text, () => { location.href = Accounts.page("login/", back); }); }
+
+function renderMoneyChoice(block) {
+  block.append(settingRow({ label: "Money", options: ON_OFF }, lobby.money, on => { lobby.money = on; render(); }));
+  if (!lobby.money) return;
+  block.append(el("p", "note", pricesText(lobby.settings.lives) + " It’s pretend money, and everyone needs an account to join."));
+  if (!lobby.bots) return;
+  block.append(settingRow({ label: "Agents play for money", options: ON_OFF }, lobby.agentsPay, on => { lobby.agentsPay = on; render(); }), el("p", "note", agentsText(lobby.agentsPay)));
+}
+
+// Who got the pot, and what that means for you. Goes above the Play again button
+function moneyResult() {
+  const last = money.past[money.past.length - 1], change = last.won - last.paid.reduce((sum, cost) => sum + cost[2], 0);
+  const names = last.winners.map(nameOf), pot = "the " + Money.brief(last.pot) + " pot.";
+  const who = last.refunded ? "Nobody takes the pot, so everyone gets their money back."
+    : last.winners.every(seat => view.seats[seat].kind === "bot") ? "The bank keeps " + pot
+    : names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " share " + pot
+    : names[0] + (names[0] === "You" ? " get " : " gets ") + pot;
+  const row = el("div", "money-result");
+  row.append(el("span", null, who), el("b", Menu.tone(change), change > 0 ? "You gained " + Money.brief(change) : change < 0 ? "You lost " + Money.brief(-change) : "You broke even"));
+  return row;
+}
+
 /* ---------- starting and joining ---------- */
-function nameField(block) {
+// Your avatar and name, or a box for your name if you aren't logged in or the game isn't for money
+function nameField(block, forMoney) {
+  const me = Accounts.current();
+  if (forMoney && !me) return;
+  if (forMoney) {
+    const row = el("div", "playing-as"); row.append(pictureOf(me.look, me.name), el("b", null, me.name), el("span", "sub", Money.full(me.balance)));
+    block.append(row); return;
+  }
   const nl = el("label", null, "Your name"); nl.htmlFor = "name";
   const input = el("input"); input.type = "text"; input.id = "name"; input.maxLength = 14; input.value = lobby.name; input.autocomplete = "nickname";
   input.addEventListener("input", () => { lobby.name = input.value; });
   block.append(nl, input);
+}
+// What everyone else in the game is told about you, and the account a game for money is played with
+function introduction(forMoney) {
+  const me = Accounts.current();
+  if (!forMoney) remember(NAME_KEY, lobby.name);
+  return { name: forMoney ? me.name : lobby.name, look: me ? me.look : null, account: forMoney ? me.id : null };
 }
 function memberUrl(game, key) { return "?g=" + encodeURIComponent(game) + "&k=" + encodeURIComponent(key); }
 
@@ -161,17 +224,19 @@ function renderCreate(main, actions) {
   const block = el("section", "block");
   block.append(el("span", "label", "New game"));
   block.append(el("p", "note", PAGE.blurb + " Everyone plays on their own phone. You get one link to send to the other players, and you choose how many agents sit in."));
-  nameField(block);
+  nameField(block, lobby.money);
   for (const setting of PAGE.settings || []) block.append(settingRow(setting, lobby.settings[setting.id], v => { lobby.settings[setting.id] = v; render(); }));
   const bt = el("div", "field"); bt.append(el("label", null, "Agents"), stepper(lobby.bots, 0, PAGE.maxPlayers - 1, v => { lobby.bots = v; render(); }));
   block.append(bt);
+  renderMoneyChoice(block);
   block.append(el("p", "note", "You can change the agents again in the waiting room. A game has " + (PAGE.minPlayers || 2) + " to " + PAGE.maxPlayers + " players in all."));
   main.append(block);
+  if (lobby.money && !Accounts.current()) { actions.append(loginButton("Log in to play for money", location.pathname + "?money=1")); return; }
   actions.append(textButton("btn primary", busy ? "Setting up…" : "Create game", async () => {
     busy = true; problem = ""; render();
     try {
-      remember(NAME_KEY, lobby.name);
-      const data = await api(Object.assign({ op: "create", kind: PAGE.kind, name: lobby.name, bots: lobby.bots }, lobby.settings));
+      const choices = { op: "create", kind: PAGE.kind, bots: lobby.bots, money: lobby.money, agents_pay: lobby.money && lobby.agentsPay };
+      const data = await api(Object.assign(choices, introduction(lobby.money), lobby.settings));
       rememberGame(data.game, data.key, PAGE.kind);
       location.replace(memberUrl(data.game, data.key));
     } catch (e) { problem = e.message; busy = false; render(); }
@@ -183,20 +248,22 @@ function renderJoin(main, actions) {
   const block = el("section", "block");
   block.append(el("span", "label", "You have been invited"));
   block.append(el("p", "note", "Join a game of " + PAGE.name + ". You play on this phone and only you see your cards."));
-  nameField(block);
+  const forMoney = params.has("m");   // The link says so. The server checks
+  if (forMoney) block.append(el("p", "note", "It’s for pretend money: " + pricesText()));
+  nameField(block, forMoney);
   main.append(block);
+  if (forMoney && !Accounts.current()) { actions.append(loginButton("Log in to join", true)); return; }
   actions.append(textButton("btn primary", busy ? "Joining…" : "Join the game", async () => {
     busy = true; problem = ""; render();
     try {
-      remember(NAME_KEY, lobby.name);
-      const data = await api({ op: "join", game: GAME, code: JOIN, name: lobby.name });
+      const data = await api(Object.assign({ op: "join", game: GAME, code: JOIN }, introduction(forMoney)));
       rememberGame(data.game, data.key, PAGE.kind);
       location.replace(memberUrl(data.game, data.key));
     } catch (e) { problem = e.message; busy = false; render(); }
   }));
 }
 
-function inviteLink() { return location.origin + location.pathname + "?g=" + encodeURIComponent(GAME) + "&j=" + encodeURIComponent(view.join); }
+function inviteLink() { return location.origin + location.pathname + "?g=" + encodeURIComponent(GAME) + "&j=" + encodeURIComponent(view.join) + (money ? "&m=1" : ""); }
 function renderWaitingRoom(main, actions) {
   document.getElementById("sub").textContent = "Waiting room";
   const total = view.people.length + view.bots;
@@ -218,7 +285,7 @@ function renderWaitingRoom(main, actions) {
     const row = el("div", "seat"), tags = [];
     if (i === view.you) tags.push("you");
     if (i === 0) tags.push("host");
-    row.append(el("div", "who", name), el("div", "did dim", tags.join(", ")));
+    row.append(pictureOf(looks[i], name), el("div", "who", name), el("div", "did dim", tags.join(", ")));
     who.append(row);
   });
   const agents = el("div", "field"); agents.style.paddingTop = "8px";
@@ -226,6 +293,11 @@ function renderWaitingRoom(main, actions) {
   if (view.host) agents.append(stepper(view.bots, 0, view.max_players - view.people.length, v => send({ op: "bots", bots: v })));
   who.append(agents);
   main.append(who);
+  if (money) {
+    const block = el("section", "block"); block.append(el("span", "label", "For pretend money"), el("p", "note", pricesText(view.starting_lives)));
+    if (view.bots) block.append(el("p", "note", agentsText(money.agents)));
+    main.append(block);
+  }
 
   if (view.host) {
     actions.append(textButton("btn primary", total < view.min_players ? "Needs at least " + view.min_players + " players" : "Deal the cards to " + total + " players", () => send({ op: "start" }), total < view.min_players));
@@ -251,9 +323,11 @@ function render() {
     if (problem) actions.append(textButton("btn", "Try again", () => { problem = ""; render(); refresh().then(schedulePoll); }));
   }
   else if (view.phase === "lobby") renderWaitingRoom(main, actions);
+  else if (money && money.closed) actions.append(el("p", "wait", "This game closed after a day without a move, so everyone got their money back."));
   else {
     document.getElementById("sub").textContent = PAGE.subtitle(view);
     PAGE.render(main, actions);
+    if (money && view.phase === "game_over") actions.lastElementChild.before(moneyResult());
     // Leave someone who has scrolled up to watch the others where they are until it is their turn
     main.scrollTop = scrolledUp && PAGE.waiting(view) ? top : main.scrollHeight;
   }
@@ -267,7 +341,8 @@ function startRoom(page) {
   lobby.bots = Math.min(lobby.bots, page.maxPlayers - 1);
   // Put a person's own key in the address, so reloading or bookmarking brings back their place
   if (GAME && KEY && !params.get("k")) history.replaceState(null, "", memberUrl(GAME, KEY));
-  if (GAME && KEY) rememberGame(GAME, KEY, page.kind);
+  if (GAME && KEY) { rememberGame(GAME, KEY, page.kind); Menu.backTo = location.pathname + "?g=" + encodeURIComponent(GAME); }
+  Accounts.catchUp(GAME).then(changed => { if (changed) Menu.refresh(); });
   render();
   if (GAME && KEY) refresh().then(schedulePoll);
 }

@@ -7,6 +7,7 @@ identified by a secret key that is part of their own link.
 A room is a JSON document. The game being played adds its own fields to the same document.
 """
 
+import re
 import secrets
 import time
 from typing import Any
@@ -20,6 +21,12 @@ GAME_LIFETIME_SECONDS: int = 14 * 24 * 60 * 60
 AGENT_TURN_SECONDS: float = 1.5
 
 
+# An avatar is a few short choices. `avatar.js` decides what they mean, and draws nothing it does
+# not recognise
+MAX_LOOK_CHOICES: int = 30
+LOOK_WORD: re.Pattern[str] = re.compile(r"#?[A-Za-z0-9]{1,16}")
+
+
 class GameError(ValueError):
     """A request that cannot be applied to the game as it stands."""
 
@@ -28,6 +35,24 @@ def clean_name(name: object, fallback: str) -> str:
     if not isinstance(name, str):
         return fallback
     return " ".join(name.split())[:MAX_NAME_LENGTH] or fallback
+
+
+def clean_look(look: object) -> dict[str, str] | None:
+    """Somebody's avatar, to show to everyone in the game. None if they have none."""
+    if not isinstance(look, dict) or len(look) > MAX_LOOK_CHOICES:
+        return None
+    words: list[object] = [*look.keys(), *look.values()]
+    if not all(isinstance(word, str) and LOOK_WORD.fullmatch(word) for word in words):
+        return None
+    return look
+
+
+def looks(doc: Doc) -> Doc:
+    """Everyone's avatar, as part of an answer: by seat, or by person in the waiting room."""
+    if doc["phase"] == "lobby":
+        return {"looks": [info.get("look") for info in doc["people"]]}
+    by_seat: dict[int, Doc | None] = {info["seat"]: info.get("look") for info in doc["people"]}
+    return {"looks": [by_seat.get(seat) for seat in range(len(doc["seats"]))]}
 
 
 def check_bots(bots: object, people: int, max_players: int) -> int:

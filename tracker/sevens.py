@@ -66,12 +66,14 @@ def new_game(settings: Doc) -> Doc:
         "turn": None,
         "moves": [],
         "drawn": [],
+        "knocks": [],
         "winner": None,
     }
 
 
 def upgrade(doc: Doc) -> None:
-    """Nothing to bring up to date: there is only one saved shape so far."""
+    """Games saved before knocks were counted start counting from here."""
+    doc.setdefault("knocks", [0] * len(doc["seats"]))
 
 
 def start(doc: Doc, person: int) -> None:
@@ -110,6 +112,8 @@ def begin_game(doc: Doc) -> None:
     doc["moves"] = [None] * players
     # ...and the card they took if they knocked, which only they may see
     doc["drawn"] = [None] * players
+    # How often each player has knocked. Looking for the card that starts the game is not a knock
+    doc["knocks"] = [0] * players
     doc["winner"] = None
     doc["phase"] = "play"
     run(doc)
@@ -170,6 +174,7 @@ def knock(doc: Doc, seat: int) -> None:
     if taken:
         doc["hands"][seat] = sort_hand([*doc["hands"][seat], taken])
     doc["moves"][seat] = {"type": "draw" if looking else "knock", "took": taken is not None}
+    doc["knocks"][seat] += not looking
     doc["drawn"][seat] = taken
     if taken != OPENING_CARD:
         next_turn(doc)

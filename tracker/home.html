@@ -7,6 +7,7 @@
 <link rel="icon" href="data:,">
 <title>Card games</title>
 <link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="assets/menu.css">
 </head>
 <body>
 <div class="app">
@@ -21,9 +22,14 @@
     <span class="links"></span>
   </footer>
 </div>
+<script src="assets/avatar.js"></script>
+<script src="assets/accounts.js"></script>
+<script src="assets/menu.js"></script>
 <script>
 "use strict";
-// The front page: the games on offer, and the games this phone has taken part in.
+// The front page: who is logged in, the games on offer, and the games this phone has taken part in.
+if (new URLSearchParams(location.search).has("anonymous")) { try { Accounts.playAnonymously(); Menu.refresh(); } catch (e) { /* asked again next time */ } }
+else if (!Accounts.current() && !Accounts.isAnonymous()) location.replace("login/");
 const GAMES = {
   stopbus: { name: "Stop the Bus", path: "play/", about: "Three cards each. Build a flush or a prile and stop the bus. 2 to 8 players." },
   trumps: { name: "Trumps", path: "trumps/", about: "Knockout whist with a dog’s chance. 2 to 7 players." },
@@ -84,9 +90,15 @@ function category(title, entries) {
   }
   main.append(menu);
 }
+{
+  const me = Accounts.current(), link = el("a", "game-link avatar-link"), text = el("span"); link.href = me ? "avatar/" : "login/";
+  text.append(el("b", null, me ? me.name : "Playing anonymously"), el("small", null, me ? "Change your avatar" : "Log in to play for pretend money"));
+  link.append(me ? Avatar.draw(me.look) : Avatar.initial("?"), text); main.append(link);
+}
 category("Online games", GAMES);
 category("Game trackers, for a real table", TRACKERS);
 
+Accounts.catchUp().then(changed => { if (changed) Menu.refresh(); });
 const mine = rememberedGames();
 if (mine.length) {
   const block = el("section", "block tight");
