@@ -64,7 +64,7 @@ function describe(view) {
   if (view.phase === "lobby") where = "waiting room";
   else if (view.phase === "game_over") where = "finished";
   else if (view.kind === "trumps") where = "hand " + view.hand_number + " of 7";
-  else if (view.kind === "blob") where = "hand " + view.hand_number + " of 13";
+  else if (view.kind === "blob") where = "hand " + view.hand_number + " of " + view.hand_sizes.length;
   else if (view.kind === "sevens") where = "in play";
   else where = "round " + view.round_number;
   const turn = view.kind === "stopbus" ? view.current : view.turn;
