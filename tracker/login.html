@@ -12,8 +12,7 @@
 <body>
 <div class="app">
   <header>
-    <h1>Card games</h1>
-    <span class="sub" id="sub"></span>
+    <h1 id="title">Log in</h1>
   </header>
   <main id="main"></main>
   <div class="actions" id="actions"></div>
@@ -66,7 +65,7 @@ function drawCreate(main, actions) {
 function draw() {
   const main = document.getElementById("main"), actions = document.getElementById("actions");
   main.replaceChildren(); actions.replaceChildren(); say("");
-  document.getElementById("sub").textContent = creating ? "New account" : "Log in";
+  document.getElementById("title").textContent = creating ? "New account" : "Log in";
   (creating ? drawCreate : drawLogin)(main, actions);
   main.append(el("p", "note", "Accounts are kept in this browser for now, so you’ll only see people who created theirs on this phone."));
 }

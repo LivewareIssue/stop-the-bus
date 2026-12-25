@@ -13,7 +13,6 @@
 <div class="app">
   <header>
     <h1 id="title">Blob</h1>
-    <span class="sub" id="sub"></span>
   </header>
   <main id="main"></main>
   <div class="actions" id="actions"></div>
@@ -113,7 +112,6 @@ startRoom({
   settings: BLOB_SETTINGS,
   minPlayers: 3,
   maxPlayers: 7,
-  subtitle: v => "Hand " + v.hand_number + " of " + v.hand_sizes.length,
   waiting: v => betweenHands() || v.turn !== v.you,
   render(main, actions) {
     if (view.phase === "scores") { main.append(scores("Scores on the doors")); renderNext(actions); return; }

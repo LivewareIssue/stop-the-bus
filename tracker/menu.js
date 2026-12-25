@@ -34,10 +34,10 @@ function drawBar() {
 }
 
 // The balance, what is owed, and how far up or down that leaves someone
-function standing(account) {
+function standing(account, title) {
   const list = make("dl", "standing");
   const row = (name, value, cls) => list.append(make("dt", cls, name), make("dd", cls, value));
-  row("Balance", Money.full(account.balance), "first");
+  row(title || "Balance", Money.full(account.balance), "first");
   row("Owed to the bank", Money.full(account.owed));
   row("Overall", Money.change(account.overall));
   list.lastChild.className = tone(account.overall);

@@ -13,7 +13,6 @@
 <div class="app">
   <header>
     <h1>Account</h1>
-    <span class="sub" id="sub"></span>
   </header>
   <main id="main"></main>
   <div class="actions" id="actions" hidden></div>
@@ -116,13 +115,12 @@ function show(nextTab, who) {
 function draw() {
   const main = document.getElementById("main"), me = Accounts.current(), account = tab === "loans" && Accounts.get(whose) || me, back = Accounts.wayBack();
   main.replaceChildren();
-  document.getElementById("sub").textContent = tab === "everyone" ? "" : account ? account.name : "Not logged in";
   if (back) { const a = el("a", "btn", "Back to your game"); a.href = back; main.append(a); }
   const tabs = el("div", "options tabs");
   for (const [id, name] of Object.entries(TABS)) {
     const b = textButton("btn" + (id === tab ? " on" : ""), name, () => show(id)); b.setAttribute("aria-pressed", String(id === tab)); tabs.append(b);
   }
-  if (account && tab !== "everyone") main.append(Menu.standing(account));
+  if (account && tab !== "everyone") main.append(Menu.standing(account, me && account.id === me.id ? "Balance" : account.name + "’s balance"));
   main.append(tabs);
   if (tab === "everyone") drawEveryone(main, me);
   else if (!account) { const a = el("a", "btn primary", "Log in"); a.href = Accounts.page("login/", true); main.append(el("p", "note", "Log in to see your games and loans."), a); }

@@ -13,7 +13,6 @@
 <div class="app">
   <header>
     <h1 id="title">Trumps</h1>
-    <span class="sub" id="sub"></span>
   </header>
   <main id="main"></main>
   <div class="actions" id="actions"></div>
@@ -162,7 +161,6 @@ startRoom({
   blurb: "Knockout whist: seven cards each, then one fewer every hand. Take no trick and you are out, unless you still have a dog’s chance.",
   settings: [],
   maxPlayers: 7,
-  subtitle: v => "Hand " + v.hand_number + " of 7" + (v.trumps ? " \u00b7 trumps " + SUITS[v.trumps][0] : ""),
   waiting: v => v.phase === "hand_over" || v.phase === "game_over" || v.turn !== v.you,
   render(main, actions) {
     renderTop(main);

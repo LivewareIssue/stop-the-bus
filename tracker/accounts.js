@@ -5,6 +5,7 @@
 // database instead. What is kept is a history: one list of everything that has happened, which is
 // only ever added to. Balances, loans and results are worked out from it each time.
 //   { t: "account", who, name, at }                    somebody created an account
+//   { t: "name", who, name, at }                       they changed their name
 //   { t: "look", who, look, at }                       they changed their avatar
 //   { t: "loan", who, amount, why, kind, at }          the bank lent them money, to "start" or for "more"
 //   { t: "repay", who, amount, at }                    they paid some back
@@ -48,7 +49,8 @@ function apply(accounts, entry) {
   }
   const account = accounts.get(entry.who);
   if (!account) return;
-  if (entry.t === "look") account.look = entry.look;
+  if (entry.t === "name") account.name = entry.name;
+  else if (entry.t === "look") account.look = entry.look;
   else if (entry.t === "loan" || entry.t === "repay") {
     const amount = entry.t === "loan" ? entry.amount : -entry.amount;
     account.balance += amount; account.owed += amount;
@@ -86,13 +88,21 @@ function isAnonymous() { return chosen() === ANONYMOUS; }
 
 function logOut() { try { localStorage.removeItem(CURRENT); } catch (e) { /* it never remembered anyone */ } }
 
-function create(name) {
+// The name as it will be kept. Nobody but `who` may have it already
+function tidyName(name, who) {
   const tidy = name.trim().replace(/\s+/g, " ").slice(0, MAX_NAME);
   if (!tidy) throw new Error("Type a name first.");
-  if (all().some(a => a.name.toLowerCase() === tidy.toLowerCase())) throw new Error("There is already an account called " + tidy + ".");
-  const who = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, "0")).join(""), at = Date.now();
+  if (all().some(a => a.id !== who && a.name.toLowerCase() === tidy.toLowerCase())) throw new Error("There is already an account called " + tidy + ".");
+  return tidy;
+}
+function create(name) {
+  const tidy = tidyName(name), who = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, "0")).join(""), at = Date.now();
   add([{ t: "account", who, name: tidy, at }, { t: "look", who, look: Avatar.random(), at }, { t: "loan", who, amount: LOAN, why: "start", at }]);
   use(who);
+}
+function rename(who, name) {
+  const tidy = tidyName(name, who);
+  if (tidy !== get(who).name) add([{ t: "name", who, name: tidy, at: Date.now() }]);
 }
 function setLook(who, look) { add([{ t: "look", who, look: Avatar.clean(look), at: Date.now() }]); }
 function repay(who, amount) {
@@ -162,9 +172,9 @@ function forgetGame(id) {
     localStorage.setItem("stb-games", JSON.stringify(JSON.parse(localStorage.getItem("stb-games") || "[]").filter(g => g.id !== id)));
   } catch (e) { /* not essential */ }
 }
-// The server's answer about a game. Throws what it said if there is a problem
-async function askAfter(id, key) {
-  const response = await fetch(new URL("api/game", SITE), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "state", game: id, key }) });
+// The server's answer about a game, or to doing `op` in it. Throws what it said if there is a problem
+async function askAfter(id, key, op) {
+  const response = await fetch(new URL("api/game", SITE), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: op || "state", game: id, key }) });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error);
   return data;
@@ -173,8 +183,8 @@ async function askAfter(id, key) {
 async function currentGame() {
   for (const game of phoneGames()) {
     try {
-      const { view, money } = await askAfter(game.id, game.key);
-      if (view.phase !== "game_over" && !(money && money.closed)) return game;
+      const { view, money, ended } = await askAfter(game.id, game.key);
+      if (view.phase !== "game_over" && !ended && !(money && money.closed)) return game;
     } catch (e) { /* the server no longer has it, or there is no connection */ }
   }
   return null;
@@ -204,5 +214,5 @@ function wayBack() {
   try { const url = new URL(asked, location.href); return url.href.startsWith(SITE.href) ? url.href : null; } catch (e) { return null; }
 }
 
-return { GAMES, LOAN, MAX_NAME, all, get, current, isAnonymous, use, playAnonymously: () => use(ANONYMOUS), logOut, create, setLook, repay, recordGame, catchUp, phoneGames, forgetGame, askAfter, currentGame, gamePage, day, dayName, page, wayBack };
+return { GAMES, LOAN, MAX_NAME, all, get, current, isAnonymous, use, playAnonymously: () => use(ANONYMOUS), logOut, create, rename, setLook, repay, recordGame, catchUp, phoneGames, forgetGame, askAfter, currentGame, gamePage, day, dayName, page, wayBack };
 })();

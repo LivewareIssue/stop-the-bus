@@ -128,6 +128,24 @@ def set_bots(doc: Doc, person: int, bots: object, max_players: int) -> None:
     doc["bots"] = check_bots(bots, len(doc["people"]), max_players)
 
 
+def end_game(doc: Doc, person: int) -> None:
+    """Stop the game for good, for everyone in it."""
+    if person != HOST:
+        raise GameError("Only the host can end the game")
+    if doc["phase"] == "game_over":
+        raise GameError("That game has already finished")
+    doc["ended"] = True
+    doc["agent_due"] = None
+
+
+def ending(doc: Doc, person: int) -> Doc:
+    """Whether the game has been ended, and whether this person could do that, as part of an
+    answer."""
+    ended: bool = doc.get("ended", False)
+    can_end: bool = person == HOST and not ended and doc["phase"] != "game_over"
+    return {"ended": ended, "can_end": can_end}
+
+
 def seat_everyone(doc: Doc, person: int, min_players: int) -> None:
     """Fix the seating as the game starts: agents spread evenly between the people, with the
     host in the first seat."""

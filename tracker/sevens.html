@@ -13,7 +13,6 @@
 <div class="app">
   <header>
     <h1 id="title">Sevens</h1>
-    <span class="sub" id="sub"></span>
   </header>
   <main id="main"></main>
   <div class="actions" id="actions"></div>
@@ -133,7 +132,6 @@ startRoom({
   blurb: "Build each suit up and down from its 7. Play a card if you can, knock if you can’t, and be the first to run out.",
   settings: [],
   maxPlayers: 8,
-  subtitle: v => v.phase === "game_over" ? "Game over" : v.turn === v.you ? "Your turn" : v.seats[v.turn].name + "’s turn",
   waiting: v => v.phase === "game_over" || v.turn !== v.you,
   render(main, actions) {
     renderPlayers(main);

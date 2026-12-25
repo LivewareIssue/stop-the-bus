@@ -17,7 +17,8 @@ A small site for playing card games on phones, served by one AWS Lambda function
   avatar and some pretend money. There are no passwords, and nobody needs an account unless a
   game is for money. They are kept in the browser for now; `TODO.md` has the plan for a database.
 - The home page lists these, and the games the phone has taken part in, so a game in progress
-  can be picked up again. The menu goes straight to the latest one.
+  can be picked up again. The menu goes straight to the latest one. Whoever created a game can
+  end it from the home page, for everyone, which gives back any money paid into it.
 
 ## Adding a game
 

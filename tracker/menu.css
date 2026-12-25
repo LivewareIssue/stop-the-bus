@@ -1,12 +1,8 @@
 /* The top bar and the menu, on every page. The colours come from the page itself, because the Stop
    the Bus tracker has its own styles instead of site.css. */
-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; padding: 8px 10px 6px 16px; }
-header h1 { align-self: end; }
-header .sub { grid-column: 1; align-self: start; }
-header .sub:empty { display: none; }
-header:has(.sub:empty) h1 { align-self: center; }
-header:has(.sub:empty) .bar { grid-row: 1; }
-.bar { grid-column: 2; grid-row: 1 / span 2; display: flex; align-items: center; gap: 10px; min-height: 44px; font-variant-numeric: tabular-nums; }
+header { align-items: center; padding: 8px 10px 6px 16px; }
+header h1 { min-width: 0; line-height: 1.15; }   /* Two lines of it are no taller than the menu button */
+.bar { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; font-variant-numeric: tabular-nums; }
 .bar-pot { font-size: .85rem; font-weight: 600; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
 .bar-balance { font-size: 1rem; }
 .burger { width: 44px; height: 44px; padding: 11px; border: none; border-radius: 10px; background: none; color: var(--ink); }

@@ -11,7 +11,6 @@
 //               is a list, any number of the options can be on
 //   minPlayers  the fewest players the game takes, if that is more than 2
 //   maxPlayers  the most players the game takes
-//   subtitle    view => text for the top-right corner while playing
 //   waiting     view => true while nothing can happen until someone else acts
 //   render      (main, actions) => draw the game from the global `view`
 //
@@ -36,6 +35,7 @@ let busy = false;           // a request that changes the game is on its way
 let problem = "";           // last error, shown in the footer
 let looks = [];             // everyone's avatar, by seat, or null for a person without one
 let money = null;           // the pot and what this seat has paid and won, if the game is for money
+let ended = false;          // whether the host has ended the game
 let lobby = { name: Accounts.current() ? Accounts.current().name : recall(NAME_KEY) || "", bots: 2, settings: {}, money: params.has("money"), agentsPay: false };
 let polls = 0, pollTimer = null, shared = "";
 let agentIn = null;         // seconds until an agent plays, or null if none is about to
@@ -84,16 +84,20 @@ function stepper(value, min, max, onChange) {
 
 function optionButtons(label, options, value, onChange) {
   const group = el("div", "options"); group.setAttribute("role", "group"); group.setAttribute("aria-label", label);
-  const many = Array.isArray(value);
   for (const [text, option] of options) {
-    const on = many ? value.includes(option) : option === value;
-    const next = () => many ? options.map(o => o[1]).filter(o => (o === option) !== value.includes(o)) : option;
-    const b = textButton("btn" + (on ? " on" : ""), text, () => onChange(next()));
+    const on = option === value, b = textButton("btn" + (on ? " on" : ""), text, () => onChange(option));
     b.setAttribute("aria-pressed", String(on)); group.append(b);
   }
   return group;
 }
 function settingRow(setting, value, onChange) {
+  if (Array.isArray(value)) {   // Any number of the options, so each one is turned on or off in a row of its own
+    const rows = document.createDocumentFragment(), all = setting.options.map(o => o[1]);
+    for (const [text, option] of setting.options) {
+      rows.append(settingRow({ label: setting.label + " " + text, options: ON_OFF }, value.includes(option), on => onChange(all.filter(o => o === option ? on : value.includes(o)))));
+    }
+    return rows;
+  }
   const row = el("div", "field");
   row.append(el("label", null, setting.label), setting.options ? optionButtons(setting.label, setting.options, value, onChange) : stepper(value, setting.min, setting.max, onChange));
   return row;
@@ -126,7 +130,7 @@ async function api(body) {
 }
 // Keep the latest answer about the game, and pass on what it says about money to the account
 function take(data) {
-  view = data.view; looks = data.looks; money = data.money || null;
+  view = data.view; looks = data.looks; money = data.money || null; ended = data.ended;
   Accounts.recordGame(GAME, PAGE.kind, money);
   Menu.show(money && { pot: money.game ? money.pot : null, account: money.account });
 }
@@ -151,7 +155,7 @@ async function refresh() {
 }
 // Ask again only while something can change without us: another person's move or arrival.
 function waitingOnSomeoneElse() {
-  if (!view || (money && money.closed)) return false;
+  if (!view || ended || (money && money.closed)) return false;
   return view.phase === "lobby" || PAGE.waiting(view);
 }
 function schedulePoll() {
@@ -242,7 +246,6 @@ function renderCreate(main, actions) {
 }
 
 function renderJoin(main, actions) {
-  document.getElementById("sub").textContent = "Invitation";
   const block = el("section", "block");
   block.append(el("span", "label", "You have been invited"));
   block.append(el("p", "note", "Join a game of " + PAGE.name + ". You play on this phone and only you see your cards."));
@@ -263,7 +266,6 @@ function renderJoin(main, actions) {
 
 function inviteLink() { return location.origin + location.pathname + "?g=" + encodeURIComponent(GAME) + "&j=" + encodeURIComponent(view.join) + (money ? "&m=1" : ""); }
 function renderWaitingRoom(main, actions) {
-  document.getElementById("sub").textContent = "Waiting room";
   const total = view.people.length + view.bots;
 
   const invite = el("section", "block");
@@ -319,10 +321,10 @@ function render() {
     actions.append(el("p", "wait", problem ? "Could not load the game." : "Loading the game…"));
     if (problem) actions.append(textButton("btn", "Try again", () => { problem = ""; render(); refresh().then(schedulePoll); }));
   }
+  else if (ended) actions.append(el("p", "wait", "The host ended this game" + (money && money.closed ? ", so everyone got their money back." : ".")));
   else if (view.phase === "lobby") renderWaitingRoom(main, actions);
   else if (money && money.closed) actions.append(el("p", "wait", "This game closed after a day without a move, so everyone got their money back."));
   else {
-    document.getElementById("sub").textContent = PAGE.subtitle(view);
     PAGE.render(main, actions);
     if (money && view.phase === "game_over") actions.lastElementChild.before(moneyResult());
     // Leave someone who has scrolled up to watch the others where they are until it is their turn

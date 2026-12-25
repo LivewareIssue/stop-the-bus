@@ -209,7 +209,8 @@ GAMES: dict[str, Any] = {game.KIND: game for game in (online, trumps, sevens, bl
 def answer(doc: rooms.Doc, person: int) -> dict[str, Any]:
     """What one person may see: the game itself, everyone's avatars, and their own money."""
     game: Any = GAMES[doc.get("kind", online.KIND)]
-    return {"view": game.view(doc, person)} | rooms.looks(doc) | money.statement(doc, person)
+    room: rooms.Doc = rooms.looks(doc) | rooms.ending(doc, person)
+    return {"view": game.view(doc, person)} | room | money.statement(doc, person)
 
 
 def game_api(payload: object) -> dict[str, Any]:
@@ -250,7 +251,10 @@ def game_api(payload: object) -> dict[str, Any]:
 
         before: str = json.dumps(doc, sort_keys=True)
         result: dict[str, Any] = {}
+        ended: bool = doc.get("ended", False)
         if op == "join":
+            if ended:
+                raise ValueError("That game has been ended")
             account: str | None = money.account_for(doc, payload)
             result["key"] = rooms.join_room(
                 doc, payload.get("code"), payload.get("name"), game.MAX_PLAYERS
@@ -266,8 +270,13 @@ def game_api(payload: object) -> dict[str, Any]:
         closed: bool = money.close_if_abandoned(doc)
 
         match op:
+            case _ if ended:
+                pass  # Nothing more can happen in it, so just say so
             case "join":
                 pass
+            case "end":
+                rooms.end_game(doc, person)
+                money.close(doc)
             case "state":
                 if not closed:
                     game.run(doc)  # An agent may be due to play

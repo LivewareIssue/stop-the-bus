@@ -9,7 +9,7 @@ const TRUMP_ORDER = ["H", "C", "D", "S", null];
 const BLOB_SETTINGS = [
   { id: "back_up", label: "Hands", value: true, options: [["7-1-7", true], ["7-1", false]] },
   { id: "random_trumps", label: "Trumps", value: false, options: [["In order", false], ["Random", true]] },
-  { id: "no_trumps", label: "No trumps hands", value: true, options: [["On", true], ["Off", false]] },
+  { id: "no_trumps", label: "No trumps hands", value: true, options: [["Off", false], ["On", true]] },
   { id: "blind", label: "Blind on", value: [4], options: [["3 cards", 3], ["4 cards", 4]] },
 ];
 

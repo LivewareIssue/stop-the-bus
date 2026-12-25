@@ -13,7 +13,8 @@ A game played for money has a `money` entry in its document:
 - `agents` says whether agents play for money too. The bank pays for them if they do.
 - `past` holds the result of every finished game, so a phone that was closed when a game ended
   can still find out what it won.
-- `moved` is when anything last happened, and `closed` is set once a game has been abandoned.
+- `moved` is when anything last happened, and `closed` is set once a game has been abandoned, or
+  the host has ended it.
 """
 
 import re
@@ -152,14 +153,21 @@ def settle(doc: Doc) -> None:
         file_result(doc, doc["games_played"], shares(doc))
 
 
+def close(doc: Doc) -> None:
+    """Give the money back if a game is being played. Asking twice gives it back once."""
+    book: Doc | None = doc.get("money")
+    if book and not book["closed"] and doc["phase"] not in ("lobby", "game_over"):
+        file_result(doc, doc["games_played"] + 1, None)
+        book["closed"] = True
+
+
 def close_if_abandoned(doc: Doc) -> bool:
     """Give the money back if a game has been left for too long. Returns whether it is closed."""
     book: Doc | None = doc.get("money")
     if not book or doc["phase"] in ("lobby", "game_over"):
         return False
-    if not book["closed"] and time.time() - book["moved"] > ABANDONED_AFTER_SECONDS:
-        file_result(doc, doc["games_played"] + 1, None)
-        book["closed"] = True
+    if time.time() - book["moved"] > ABANDONED_AFTER_SECONDS:
+        close(doc)
     return bool(book["closed"])
 
 

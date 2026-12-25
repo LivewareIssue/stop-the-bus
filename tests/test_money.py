@@ -278,6 +278,66 @@ def test_a_game_for_money_needs_accounts() -> None:
     assert account(0) not in json.dumps(joined)
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_host_can_end_a_game_and_everyone_gets_their_money_back(kind: str) -> None:
+    game, keys = table(kind, 3, 1)
+    paid = [ok({"op": "state", "game": game, "key": key})["money"]["paid"] for key in keys]
+    status, answer = call({"op": "end", "game": game, "key": keys[1]})
+    assert status == 400 and "Only the host" in answer["error"]
+    assert not ok({"op": "state", "game": game, "key": keys[1]})["can_end"]
+
+    ended = ok({"op": "end", "game": game, "key": keys[0]})
+    assert ended["ended"] and not ended["can_end"]
+    for key, was in zip(keys, paid, strict=True):
+        after = ok({"op": "state", "game": game, "key": key})
+        assert after["ended"] and after["money"]["closed"] and after["money"]["pot"] == 0
+        [result] = after["money"]["past"]
+        assert result["refunded"] and result["paid"] == was
+        assert result["won"] == money.total(was)
+
+    # Nothing else can happen in it. Whoever tries is shown that it has ended
+    version = ok({"op": "state", "game": game, "key": keys[0]})["view"]["version"]
+    for body in (
+        {"op": "act", "version": version, "action": {"type": "knock"}},
+        {"op": "next"},
+        {"op": "again", "games_played": 0},
+        {"op": "start"},
+        {"op": "end"},
+    ):
+        after = ok(body | {"game": game, "key": keys[0]})
+        assert after["ended"] and len(after["money"]["past"]) == 1
+        assert after["view"]["version"] == version
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_game_without_money_can_be_ended_too(kind: str) -> None:
+    made = ok({"op": "create", "kind": kind, "name": "Ann", "bots": 3})
+    host = {"game": made["game"], "key": made["key"]}
+    assert made["can_end"] and not made["ended"]
+    ok(host | {"op": "start"})
+    ended = ok(host | {"op": "end"})
+    assert ended["ended"] and "agent_in" not in ended and "money" not in ended
+
+
+def test_a_waiting_room_can_be_ended() -> None:
+    new = {"op": "create", "kind": "sevens", "name": "Ann", "bots": 1, "money": True}
+    made = ok(new | {"account": account(0)})
+    host = {"game": made["game"], "key": made["key"]}
+    ended = ok(host | {"op": "end"})
+    assert ended["ended"] and ended["money"]["past"] == []
+    join = {"op": "join", "game": made["game"], "code": made["view"]["join"], "name": "Ben"}
+    assert "has been ended" in call(join | {"account": account(1)})[1]["error"]
+    assert ok(host | {"op": "start"})["view"]["phase"] == "lobby"
+
+
+def test_a_finished_game_cannot_be_ended() -> None:
+    game, keys = table("sevens", 2, 0)
+    last = play(game, keys, random.Random(5))
+    assert not last[0]["can_end"]
+    assert "already finished" in call({"op": "end", "game": game, "key": keys[0]})[1]["error"]
+    assert len(ok({"op": "state", "game": game, "key": keys[0]})["money"]["past"]) == 1
+
+
 def test_a_result_missed_by_a_closed_phone_can_still_be_found() -> None:
     rng = random.Random(3)
     game, keys = table("sevens", 2, 0)

@@ -13,7 +13,6 @@
 <div class="app">
   <header>
     <h1 id="title">Stop the Bus</h1>
-    <span class="sub" id="sub"></span>
   </header>
   <main id="main"></main>
   <div class="actions" id="actions"></div>
@@ -45,7 +44,7 @@ function renderTable(main) {
   main.append(bus);
 
   const table = el("section", "block tight");
-  table.append(el("span", "label", "The table"));
+  table.append(el("span", "label", "Round " + view.round_number + ": the table"));
   const n = view.seats.length;
   for (let step = 1; step < n; step++) {
     const seat = (view.you + step) % n, s = view.seats[seat];
@@ -143,7 +142,6 @@ startRoom({
   blurb: "Three cards each: build the best flush or a prile, and stop the bus when you think you are ahead. The agents follow the house rules.",
   settings: [{ id: "lives", label: "Starting lives", min: 1, max: 9, value: 5 }],
   maxPlayers: 8,
-  subtitle: v => "Round " + v.round_number,
   waiting: v => v.phase === "round_over" || v.phase === "game_over" || v.current !== v.you,
   render(main, actions) {
     renderTable(main);

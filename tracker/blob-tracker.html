@@ -13,7 +13,6 @@
 <div class="app">
   <header>
     <h1>Blob tracker</h1>
-    <span class="sub" id="sub"></span>
   </header>
   <main id="main"></main>
   <div class="actions" id="actions"></div>
@@ -170,24 +169,23 @@ function renderEdit(main, actions) {
 }
 
 function draw() {
-  const main = document.getElementById("main"), actions = document.getElementById("actions"), sub = document.getElementById("sub");
+  const main = document.getElementById("main"), actions = document.getElementById("actions");
   main.textContent = ""; actions.textContent = "";
   document.getElementById("undo").hidden = !game.started || editing !== null || showScores;
   document.getElementById("undo").disabled = !game.entries.length;
   document.getElementById("fresh").hidden = !game.started;
-  if (!game.started) { sub.textContent = ""; renderSetup(main, actions); return; }
+  if (!game.started) { renderSetup(main, actions); return; }
 
   const list = hands(), done = list.filter(hand => hand.done), current = list[list.length - 1];
-  if (editing) { sub.textContent = "Changing hand " + (editing.index + 1); renderEdit(main, actions); return; }
+  if (editing) { renderEdit(main, actions); return; }
   const scores = () => scoreboard("Scoreboard", game.names, done, index => { editing = { index, bids: done[index].bids.slice(), won: done[index].won.slice() }; draw(); });
   if (current.done) {
     const totals = blobTotals(game.names.length, done), fewest = Math.min(...totals);
-    sub.textContent = "Game over"; main.append(scores());
+    main.append(scores());
     actions.append(el("p", "say", winnersText(totals.flatMap((n, i) => n === fewest ? [i] : []), i => game.names[i])));
     actions.append(textButton("btn primary", "Play again", startAgain));
     return;
   }
-  sub.textContent = "Hand " + (current.index + 1) + " of " + rules().hand_sizes.length;
   const open = value => () => { showScores = value; draw(); };
   if (showScores) {
     main.append(scores()); actions.append(textButton("btn primary", "Back to hand " + (current.index + 1), open(false)));

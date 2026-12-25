@@ -12,8 +12,7 @@
 <body>
 <div class="app">
   <header>
-    <h1 id="title">Card games</h1>
-    <span class="sub" id="sub"></span>
+    <h1 id="title">All games</h1>
   </header>
   <main id="main"></main>
   <div class="actions" id="actions"></div>
@@ -57,7 +56,6 @@ function describe(view) {
 }
 
 const main = document.getElementById("main");
-document.getElementById("sub").textContent = "";
 function category(title, entries) {
   const menu = el("section", "menu");
   menu.append(el("span", "label", title));
@@ -77,17 +75,35 @@ if (mine.length) {
   const block = el("section", "block tight");
   block.append(el("span", "label", "Your games on this phone"));
   main.append(block);
+  const status = document.getElementById("status");
   for (const game of mine) {
-    const a = el("a", "resume"); a.href = GAMES[game.kind].path + "?g=" + encodeURIComponent(game.id) + "&k=" + encodeURIComponent(game.key);
+    const row = el("div", "resume-row"), a = el("a", "resume"); a.href = GAMES[game.kind].path + "?g=" + encodeURIComponent(game.id) + "&k=" + encodeURIComponent(game.key);
     const title = el("b", null, GAMES[game.kind].name), detail = el("small", null, "Checking…");
     a.append(title, el("span", "go", "Open"), detail);
-    block.append(a);
-    Accounts.askAfter(game.id, game.key).then(({ view }) => {
+    row.append(a); block.append(row);
+    const drop = () => { Accounts.forgetGame(game.id); row.remove(); if (!block.querySelector("a")) block.remove(); };
+    const update = ({ view, money, ended, can_end }) => {
+      Accounts.recordGame(game.id, game.kind, money); Menu.refresh();   // Before dropping it, in case its money has come back
+      if (ended || (money && money.closed)) { drop(); return; }
       const d = describe(view); title.textContent = GAMES[game.kind].name + " · " + d.where; detail.textContent = d.names;
-    }).catch(e => {
-      if (!/does not exist|not for this game/.test(e.message)) { detail.textContent = "Could not check this game just now."; return; }
-      Accounts.forgetGame(game.id); a.remove(); if (!block.querySelector("a")) block.remove();
+      if (can_end) row.append(endButton(game, view, money, update));
+    };
+    Accounts.askAfter(game.id, game.key).then(update).catch(e => {
+      if (/does not exist|not for this game/.test(e.message)) drop(); else detail.textContent = "Could not check this game just now.";
     });
+  }
+  // Only for whoever created the game. It ends it for everyone
+  function endButton(game, view, money, update) {
+    const b = el("button", "btn", "End game"); b.type = "button";
+    b.setAttribute("aria-label", "End this game of " + GAMES[game.kind].name);
+    b.addEventListener("click", async () => {
+      const others = (view.people ? view.people.length : view.seats.filter(s => s.kind === "human").length) > 1;
+      if (!confirm("End this game of " + GAMES[game.kind].name + (others ? " for everyone?" : "?") + (money && money.game ? " The pot goes back to the people who paid into it." : ""))) return;
+      b.disabled = true; status.textContent = "";
+      try { update(await Accounts.askAfter(game.id, game.key, "end")); }
+      catch (e) { b.disabled = false; status.textContent = "Couldn’t end the game. " + e.message; }
+    });
+    return b;
   }
 }
 </script>
