@@ -19,7 +19,7 @@ function iconButton(label, lines, onTap) {
 }
 const burger = iconButton("Menu", "M2 5 H20 M2 11 H20 M2 17 H20", () => {
   fill(); sheet.showModal();
-  if (!Menu.backTo) Accounts.currentGame().then(game => { current = game; drawCurrent(); });
+  if (!Menu.backTo && Accounts.current()) Accounts.currentGame().then(game => { current = game; drawCurrent(); });
 });
 
 function drawBar() {
@@ -69,12 +69,11 @@ function fill() {
     const settings = make("a", "sheet-face"); settings.href = Accounts.page("settings/", Menu.backTo);
     settings.append(Avatar.draw(account.look, { name: "Settings", crop: "head" }));
     who.append(make("b", null, account.name)); top.append(settings);
-  } else who.append(make("b", null, "Not logged in"));
+  }
   top.append(who, iconButton("Close the menu", "M4 4 L18 18 M18 4 L4 18", () => sheet.close()));
   inside.append(top);
-  const everyone = ["Everyone’s balances", "account/?tab=everyone"];
-  if (account) inside.append(standing(account), gameLinks(), links("History", [["Game history", "account/?tab=games"], ["Loan history", "account/?tab=loans"], everyone]));
-  else inside.append(links(null, [["Log in", "login/"], ["Create a new account", "login/?new=1"]]), gameLinks(), links("History", [everyone]));
+  if (account) inside.append(standing(account), gameLinks(), links("History", [["Game history", "account/?tab=games"], ["Loan history", "account/?tab=loans"], ["Everyone’s balances", "account/?tab=everyone"]]));
+  else inside.append(links(null, [["Log in", "login/"], ["Create a new account", "login/?new=1"]]));
   sheet.replaceChildren(inside);
 }
 function refresh() { drawBar(); if (sheet.open) fill(); }
