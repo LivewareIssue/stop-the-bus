@@ -58,8 +58,8 @@ function renderTop(main) {
   const line = el("p", "bus trumps-line");
   const right = el("span");
   if (view.trumps) {
-    right.append("Trumps ", suitSpan(view.trumps, "suit-big"));
-    if (view.turn_up) right.append(" ", el("small", "dim", "turned up "), chip(view.turn_up));
+    // The first hand's trumps come from a turned-up card, which shows the suit by itself
+    right.append("Trumps ", view.turn_up ? chip(view.turn_up) : suitSpan(view.trumps, "suit-big"));
   } else right.append(nameOf(view.chooser) + (view.chooser === view.you ? " choose trumps" : " chooses trumps"));
   line.append(el("span", null, "Hand of " + cards(view.hand_size)), right);
   main.append(line);
