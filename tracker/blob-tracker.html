@@ -7,20 +7,23 @@
 <link rel="icon" href="data:,">
 <title>Blob tracker</title>
 <link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/menu.css">
 </head>
 <body>
 <div class="app">
   <header>
     <h1>Blob tracker</h1>
-    <span class="sub" id="sub"></span>
   </header>
   <main id="main"></main>
   <div class="actions" id="actions"></div>
   <footer>
     <button class="nav" id="undo" type="button">Undo</button>
-    <span class="links"><a id="fresh" href="#">New game</a><a href="../">All games</a></span>
+    <span class="links"><a id="fresh" href="#">New game</a></span>
   </footer>
 </div>
+<script src="../assets/avatar.js"></script>
+<script src="../assets/accounts.js"></script>
+<script src="../assets/menu.js"></script>
 <script src="../assets/room.js"></script>
 <script src="../assets/tricks.js"></script>
 <script src="../assets/blob.js"></script>
@@ -41,7 +44,11 @@ function load() {
   fresh.trumps = trumpsFor(fresh.settings);
   try {
     const saved = JSON.parse(recall(SAVED));
-    if (saved && saved.names.length >= FEWEST && Array.isArray(saved.entries)) return Object.assign(fresh, saved);
+    if (saved && saved.names.length >= FEWEST && Array.isArray(saved.entries)) {
+      const { blind } = saved.settings || {};   // Used to be a list, when it could be both hands or neither
+      if (Array.isArray(blind)) saved.settings.blind = blind.length === 1 ? blind[0] : 4;
+      return Object.assign(fresh, saved);
+    }
   } catch (e) { /* start afresh */ }
   return fresh;
 }
@@ -134,7 +141,7 @@ function renderEntry(actions, hand) {
   if (hand.entered < n) {
     const left = hand.cards - sum(hand.bids), blocked = player === hand.dealer && left >= 0 ? left : null;
     actions.append(el("h2", null, "What does " + name + " bid?"), numberKeys(hand.cards, blocked, enter));
-    const special = game.settings.blind.includes(hand.cards) ? "Blind: bid before looking at your cards." : hand.cards === 1 ? "On your head: look at everyone’s card but your own." : "";
+    const special = hand.cards === game.settings.blind ? "Blind: bid before looking at your cards." : hand.cards === 1 ? "On your head: look at everyone’s card but your own." : "";
     const rule = blocked === null ? "" : name + " dealt, so cannot bid " + blocked + " and make the bids add up.";
     if (rule || special) actions.append(el("p", "note", rule || special));
   } else {
@@ -166,24 +173,23 @@ function renderEdit(main, actions) {
 }
 
 function draw() {
-  const main = document.getElementById("main"), actions = document.getElementById("actions"), sub = document.getElementById("sub");
+  const main = document.getElementById("main"), actions = document.getElementById("actions");
   main.textContent = ""; actions.textContent = "";
   document.getElementById("undo").hidden = !game.started || editing !== null || showScores;
   document.getElementById("undo").disabled = !game.entries.length;
   document.getElementById("fresh").hidden = !game.started;
-  if (!game.started) { sub.textContent = "New game"; renderSetup(main, actions); return; }
+  if (!game.started) { renderSetup(main, actions); return; }
 
   const list = hands(), done = list.filter(hand => hand.done), current = list[list.length - 1];
-  if (editing) { sub.textContent = "Changing hand " + (editing.index + 1); renderEdit(main, actions); return; }
+  if (editing) { renderEdit(main, actions); return; }
   const scores = () => scoreboard("Scoreboard", game.names, done, index => { editing = { index, bids: done[index].bids.slice(), won: done[index].won.slice() }; draw(); });
   if (current.done) {
     const totals = blobTotals(game.names.length, done), fewest = Math.min(...totals);
-    sub.textContent = "Game over"; main.append(scores());
+    main.append(scores());
     actions.append(el("p", "say", winnersText(totals.flatMap((n, i) => n === fewest ? [i] : []), i => game.names[i])));
     actions.append(textButton("btn primary", "Play again", startAgain));
     return;
   }
-  sub.textContent = "Hand " + (current.index + 1) + " of " + rules().hand_sizes.length;
   const open = value => () => { showScores = value; draw(); };
   if (showScores) {
     main.append(scores()); actions.append(textButton("btn primary", "Back to hand " + (current.index + 1), open(false)));

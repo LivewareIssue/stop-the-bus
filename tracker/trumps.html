@@ -7,20 +7,22 @@
 <link rel="icon" href="data:,">
 <title>Trumps</title>
 <link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/menu.css">
 </head>
 <body>
 <div class="app">
   <header>
     <h1 id="title">Trumps</h1>
-    <span class="sub" id="sub"></span>
   </header>
   <main id="main"></main>
   <div class="actions" id="actions"></div>
   <footer>
     <span class="status" id="status" role="status"></span>
-    <span class="links"><a id="again" href="./">New game</a><a href="../">All games</a></span>
   </footer>
 </div>
+<script src="../assets/avatar.js"></script>
+<script src="../assets/accounts.js"></script>
+<script src="../assets/menu.js"></script>
 <script src="../assets/room.js"></script>
 <script src="../assets/tricks.js"></script>
 <script>
@@ -66,7 +68,7 @@ function renderSeats(main) {
       if (STATUS_TAG[s.status]) did.append(el("span", "tag", STATUS_TAG[s.status]));
       if (view.dealer === seat) did.append(el("span", "tag calm", "dealer"));
     }
-    row.append(who, did); table.append(row);
+    row.append(face(seat), who, did); table.append(row);
   }
   main.append(table);
 }
@@ -159,7 +161,6 @@ startRoom({
   blurb: "Knockout whist: seven cards each, then one fewer every hand. Take no trick and you are out, unless you still have a dog’s chance.",
   settings: [],
   maxPlayers: 7,
-  subtitle: v => "Hand " + v.hand_number + " of 7" + (v.trumps ? " \u00b7 trumps " + SUITS[v.trumps][0] : ""),
   waiting: v => v.phase === "hand_over" || v.phase === "game_over" || v.turn !== v.you,
   render(main, actions) {
     renderTop(main);

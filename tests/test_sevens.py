@@ -71,6 +71,7 @@ def position(hands: list[list[str]], board: dict[str, Any], pile: list[str]) -> 
         pile=list(pile),
         moves=[None] * len(hands),
         drawn=[None] * len(hands),
+        knocks=[0] * len(hands),
     )
     return doc
 

@@ -1,0 +1,40 @@
+/* The top bar and the menu, on every page. The colours come from the page itself, because the Stop
+   the Bus tracker has its own styles instead of site.css. */
+header { align-items: center; padding: 8px 10px 6px 16px; }
+header h1 { min-width: 0; line-height: 1.15; }   /* Two lines of it are no taller than the menu button */
+.bar { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; font-variant-numeric: tabular-nums; }
+.bar-pot { font-size: .85rem; font-weight: 600; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+.bar-balance { font-size: 1rem; }
+.burger { width: 44px; height: 44px; padding: 11px; border: none; border-radius: 10px; background: none; color: var(--ink); }
+.burger svg { display: block; width: 22px; height: 22px; }
+
+.sheet { margin: 0 0 0 auto; padding: 0; border: none; width: min(320px, 86vw); height: 100%; max-width: none; max-height: none; background: var(--bg); color: var(--ink); font: inherit; }
+.sheet::backdrop { background: rgba(8, 13, 20, .55); }
+.sheet-in { min-height: 100%; padding: calc(12px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; }
+.sheet-top { display: flex; align-items: center; gap: 12px; }
+.sheet-face { width: 64px; flex: none; border-radius: 50%; }
+.sheet-who { flex: 1; min-width: 0; }
+.sheet-who b { display: block; font-size: 1.1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet .burger { flex: none; margin-right: -8px; }
+.sheet-links { display: flex; flex-direction: column; gap: 8px; }
+.sheet-links a { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; color: var(--ink); font-weight: 600; text-decoration: none; }
+.sheet-links small { margin-left: auto; padding: 0 8px; font-size: .85rem; font-weight: 400; color: var(--muted); }
+.sheet-links a:not([href]) { color: var(--muted); }
+.sheet-links a:not([href]) small { padding-right: 0; }
+.sheet-links a[href]::after { content: "›"; color: var(--muted); font-size: 1.2rem; line-height: 1; }
+.sheet a:focus-visible, .burger:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .sheet[open] { animation: sheet-in .18s ease-out; }
+  @keyframes sheet-in { from { transform: translateX(40%); opacity: 0; } }
+}
+
+/* How an account stands: in the menu, and on the account page */
+.standing { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; font-size: .92rem; font-variant-numeric: tabular-nums; }
+.standing dt { color: var(--muted); }
+.standing dd { margin: 0; font-weight: 700; text-align: right; }
+.standing .first { font-size: 1.15rem; color: var(--ink); }
+.up { color: var(--accent); }
+.down { color: var(--warn); }
+
+.avatar { display: block; width: 100%; aspect-ratio: 1; border-radius: 50%; }
+.initial { display: grid; place-items: center; background: var(--line); color: var(--ink); font-weight: 700; }

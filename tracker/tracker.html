@@ -107,20 +107,23 @@ input[type="text"], select { font: inherit; color: var(--ink); background: var(-
 .err { margin: 0; color: var(--warn); font-size: .9rem; font-weight: 600; }
 textarea { width: 100%; min-height: 90px; font: .78rem/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
 </style>
+<link rel="stylesheet" href="../assets/menu.css">
 </head>
 <body>
 <div class="app">
   <header>
     <h1 id="title">Stop the Bus Tracker</h1>
-    <span class="sub" id="sub"></span>
   </header>
   <main id="main"></main>
   <div class="actions" id="actions"></div>
   <footer>
     <button class="nav" id="undo" type="button">Undo</button>
-    <button class="nav" id="menu" type="button">Menu</button>
+    <button class="nav" id="menu" type="button">Options</button>
   </footer>
 </div>
+<script src="../assets/avatar.js"></script>
+<script src="../assets/accounts.js"></script>
+<script src="../assets/menu.js"></script>
 <script>
 "use strict";
 const SUITS = { S: ["♠︎", "spades", false], H: ["♥︎", "hearts", true], D: ["♦︎", "diamonds", true], C: ["♣︎", "clubs", false] };
@@ -331,7 +334,7 @@ function renderSetup(main, actions) {
 function renderDeal(main, actions) {
   const r = game.round, need = r.order[0] === ME ? 4 : 3;
   const block = el("section", "block");
-  block.append(el("span", "label", "Your cards (" + dealt.length + " of " + need + ")"));
+  block.append(el("span", "label", "Round " + game.round.n + ": your cards (" + dealt.length + " of " + need + ")"));
   const cards = el("div", "cards");
   dealt.forEach((c, i) => cards.append(cardEl(c, () => { dealt.splice(i, 1); render(); })));
   if (!dealt.length) cards.append(el("span", "dim", "Pick a rank and a suit below."));
@@ -358,7 +361,7 @@ function renderTable(main, d) {
   main.append(bus);
 
   const table = el("section", "block tight");
-  table.append(el("span", "label", "The table"));
+  table.append(el("span", "label", "Round " + game.round.n + ": the table"));
   const at = r.order.indexOf(ME);
   const seats = at < 0 ? r.order : r.order.slice(at + 1).concat(r.order.slice(0, at));
   seats.forEach(seat => {
@@ -492,7 +495,7 @@ function closeRound() {
 
 function renderMenu(actions) {
   const box = el("div", "menu");
-  box.append(el("h2", null, "Menu"));
+  box.append(el("h2", null, "Options"));
   box.append(button("btn", "Copy the game log", () => {
     const text = JSON.stringify(game);
     const shown = () => { copied = text; render(); };
@@ -506,7 +509,6 @@ function renderMenu(actions) {
     if (!confirmNew) { confirmNew = true; render(); return; }
     game = null; dealt = []; livesDraft = null; menuOpen = false; confirmNew = false; advice = { key: null, data: null, error: null }; afterChange();
   }, !game));
-  box.append(button("btn", "All games", () => { location.href = "../"; }));
   box.append(button("btn quiet", "Close", () => { menuOpen = false; confirmNew = false; copied = ""; render(); }));
   actions.append(box);
 }
@@ -514,22 +516,20 @@ function renderMenu(actions) {
 function render() {
   const main = document.getElementById("main"), actions = document.getElementById("actions");
   main.textContent = ""; actions.textContent = "";
-  const sub = document.getElementById("sub"), undoButton = document.getElementById("undo");
-  sub.textContent = ""; undoButton.disabled = true;
+  const undoButton = document.getElementById("undo");
+  undoButton.disabled = true;
 
-  if (!game) { sub.textContent = "New game"; renderSetup(main, actions); }
+  if (!game) { renderSetup(main, actions); }
   else if (game.finished || !game.round) {
-    sub.textContent = "Finished";
     const block = el("section", "block");
     block.append(el("span", "label", "Final lives"));
     game.players.forEach(p => { const row = el("div", "field"); row.append(el("span", null, p.name), el("span", "sub", lives(p.lives))); block.append(row); });
     main.append(block);
-    if (!menuOpen) actions.append(el("p", "note", "Use the menu to copy the game log or start a new game."));
+    if (!menuOpen) actions.append(el("p", "note", "Use Options to copy the game log or start a new game."));
   }
-  else if (!game.round.start) { sub.textContent = "Round " + game.round.n; undoButton.disabled = true; renderDeal(main, actions); }
+  else if (!game.round.start) { renderDeal(main, actions); }
   else {
     const d = derive(game.round);
-    sub.textContent = "Round " + game.round.n;
     undoButton.disabled = false;
     renderTable(main, d);
     ensureAdvice(d);

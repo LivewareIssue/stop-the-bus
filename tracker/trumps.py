@@ -70,6 +70,7 @@ def new_game(settings: Doc) -> Doc:
     return doc | {
         "status": [],
         "used_dog": [],
+        "hands_in": [],
         "hand_size": FIRST_HAND_SIZE,
         "hand_number": 0,
         "dealer": 0,
@@ -91,7 +92,8 @@ def new_game(settings: Doc) -> Doc:
 
 
 def upgrade(doc: Doc) -> None:
-    """Nothing to bring up to date: there is only one saved shape so far."""
+    """Games saved before hands were counted start counting from here."""
+    doc.setdefault("hands_in", [0] * len(doc["seats"]))
 
 
 def start(doc: Doc, person: int) -> None:
@@ -106,6 +108,8 @@ def begin_game(doc: Doc) -> None:
     players: int = len(doc["seats"])
     doc["status"] = [IN] * players
     doc["used_dog"] = [False] * players
+    # How many hands each player has been properly in, and not on a dog's chance
+    doc["hands_in"] = [0] * players
     doc["hand_number"] = 0
     doc["dealer"] = random.randrange(players)
     doc["chooser"] = None
@@ -132,6 +136,7 @@ def deal_hand(doc: Doc, size: int) -> None:
     doc["hands"] = [[] for _ in doc["seats"]]
     for seat in clockwise_from(doc, doc["dealer"] + 1):
         if doc["status"][seat] == IN:
+            doc["hands_in"][seat] += 1
             doc["hands"][seat] = sort_hand([pack.pop() for _ in range(size)])
         elif doc["status"][seat] in (DOG, BLIND):
             doc["hands"][seat] = [pack.pop()]

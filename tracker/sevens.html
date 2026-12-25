@@ -7,20 +7,22 @@
 <link rel="icon" href="data:,">
 <title>Sevens</title>
 <link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/menu.css">
 </head>
 <body>
 <div class="app">
   <header>
     <h1 id="title">Sevens</h1>
-    <span class="sub" id="sub"></span>
   </header>
   <main id="main"></main>
   <div class="actions" id="actions"></div>
   <footer>
     <span class="status" id="status" role="status"></span>
-    <span class="links"><a id="again" href="./">New game</a><a href="../">All games</a></span>
   </footer>
 </div>
+<script src="../assets/avatar.js"></script>
+<script src="../assets/accounts.js"></script>
+<script src="../assets/menu.js"></script>
 <script src="../assets/room.js"></script>
 <script>
 "use strict";
@@ -47,7 +49,7 @@ function renderPlayers(main) {
   for (let step = 1; step < n; step++) {
     const seat = (view.you + step) % n, s = view.seats[seat];
     const box = el("div", "player" + (view.phase === "play" && view.turn === seat ? " turn" : ""));
-    box.append(el("b", null, s.name), el("span", null, cards(s.cards)), lastMove(seat));
+    box.append(face(seat), el("b", null, s.name), el("span", null, cards(s.cards)), lastMove(seat));
     row.append(box);
   }
   main.append(row);
@@ -130,7 +132,6 @@ startRoom({
   blurb: "Build each suit up and down from its 7. Play a card if you can, knock if you can’t, and be the first to run out.",
   settings: [],
   maxPlayers: 8,
-  subtitle: v => v.phase === "game_over" ? "Game over" : v.turn === v.you ? "Your turn" : v.seats[v.turn].name + "’s turn",
   waiting: v => v.phase === "game_over" || v.turn !== v.you,
   render(main, actions) {
     renderPlayers(main);

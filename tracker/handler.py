@@ -1,6 +1,6 @@
 """AWS Lambda handler for the card games site.
 
-It serves a home page, the online games, and the Stop the Bus table tracker:
+It serves a home page, the online games, the table trackers, and people's accounts:
 
 - `home.html` lists the games and the games this phone has taken part in.
 - `play.html` (Stop the Bus), `trumps.html` (Trumps), `sevens.html` (Sevens) and `blob.html`
@@ -10,6 +10,9 @@ It serves a home page, the online games, and the Stop the Bus table tracker:
 - `tracker.html` is for following a real game of Stop the Bus. Its endpoint `api/advise` asks
   the rules-based SimpleAgent what it would do with a hand and keeps no state.
 - `blob-tracker.html` keeps score for a real game of Blob, entirely in the browser.
+- `login.html`, `account.html`, `settings.html` and `avatar.html` are for people's accounts. Those
+  are kept in each browser for now, by `accounts.js`. The server only works out what a game
+  played for pretend money costs, in `money.py`.
 
 Every request must start with the secret path segment in TRACKER_TOKEN, so the function URL
 on its own is not enough to reach any of it.
@@ -24,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import blob
+import money
 import online
 import rooms
 import sevens
@@ -48,16 +52,23 @@ PAGES: dict[str, str] = {
     "blob": (HERE / "blob.html").read_text(encoding="utf-8"),
     "blob-tracker": (HERE / "blob-tracker.html").read_text(encoding="utf-8"),
     "tracker": (HERE / "tracker.html").read_text(encoding="utf-8"),
+    "avatar": (HERE / "avatar.html").read_text(encoding="utf-8"),
+    "login": (HERE / "login.html").read_text(encoding="utf-8"),
+    "account": (HERE / "account.html").read_text(encoding="utf-8"),
+    "settings": (HERE / "settings.html").read_text(encoding="utf-8"),
 }
 # Files the pages load, with their content types
 ASSETS: dict[str, tuple[str, str]] = {
-    "assets/site.css": ((HERE / "site.css").read_text(encoding="utf-8"), "text/css; charset=utf-8"),
+    **{
+        f"assets/{name}": ((HERE / name).read_text(encoding="utf-8"), "text/css; charset=utf-8")
+        for name in ("site.css", "menu.css")
+    },
     **{
         f"assets/{name}": (
             (HERE / name).read_text(encoding="utf-8"),
             "text/javascript; charset=utf-8",
         )
-        for name in ("room.js", "tricks.js", "blob.js")
+        for name in ("room.js", "tricks.js", "blob.js", "avatar.js", "accounts.js", "menu.js")
     },
 }
 STORE: Store = default_store()
@@ -195,6 +206,13 @@ SAVE_ATTEMPTS: int = 4
 GAMES: dict[str, Any] = {game.KIND: game for game in (online, trumps, sevens, blob)}
 
 
+def answer(doc: rooms.Doc, person: int) -> dict[str, Any]:
+    """What one person may see: the game itself, everyone's avatars, and their own money."""
+    game: Any = GAMES[doc.get("kind", online.KIND)]
+    room: rooms.Doc = rooms.looks(doc) | rooms.ending(doc, person)
+    return {"view": game.view(doc, person)} | room | money.statement(doc, person)
+
+
 def game_api(payload: object) -> dict[str, Any]:
     """Create, join, read or act on an online game. Returns what the asking person may see."""
     if not isinstance(payload, dict):
@@ -206,12 +224,16 @@ def game_api(payload: object) -> dict[str, Any]:
         if kind not in GAMES:
             raise ValueError("Unknown game")
         created: rooms.Doc = GAMES[kind].new_game(payload)
+        money.set_up(created, payload)
+        created["people"][rooms.HOST] |= {
+            "account": money.account_for(created, payload),
+            "look": rooms.clean_look(payload.get("look")),
+        }
         STORE.create(created)
         return {
             "game": created["id"],
             "key": created["people"][rooms.HOST]["key"],
-            "view": GAMES[kind].view(created, rooms.HOST),
-        }
+        } | answer(created, rooms.HOST)
 
     game_id: object = payload.get("game")
     if not isinstance(game_id, str) or not game_id:
@@ -229,20 +251,35 @@ def game_api(payload: object) -> dict[str, Any]:
 
         before: str = json.dumps(doc, sort_keys=True)
         result: dict[str, Any] = {}
+        ended: bool = doc.get("ended", False)
         if op == "join":
+            if ended:
+                raise ValueError("That game has been ended")
+            account: str | None = money.account_for(doc, payload)
             result["key"] = rooms.join_room(
                 doc, payload.get("code"), payload.get("name"), game.MAX_PLAYERS
             )
             person: int = len(doc["people"]) - 1
+            doc["people"][person] |= {
+                "account": account,
+                "look": rooms.clean_look(payload.get("look")),
+            }
             result["game"] = doc["id"]
         else:
             person = rooms.person_of(doc, payload.get("key"))
+        closed: bool = money.close_if_abandoned(doc)
 
         match op:
+            case _ if ended:
+                pass  # Nothing more can happen in it, so just say so
             case "join":
                 pass
+            case "end":
+                rooms.end_game(doc, person)
+                money.close(doc)
             case "state":
-                game.run(doc)  # An agent may be due to play
+                if not closed:
+                    game.run(doc)  # An agent may be due to play
             case "bots":
                 rooms.set_bots(doc, person, payload.get("bots"), game.MAX_PLAYERS)
             case "start":
@@ -250,15 +287,17 @@ def game_api(payload: object) -> dict[str, Any]:
             case "act":
                 if payload.get("version") != doc["version"]:
                     # The table moved on since this person last looked: show them, don't guess
-                    shown: dict[str, Any] = {"view": game.view(doc, person), "conflict": True}
-                    return shown | rooms.agent_wait(doc)
+                    return answer(doc, person) | {"conflict": True} | rooms.agent_wait(doc)
+                money.check_open(doc)
                 game.act(doc, person, payload.get("action"))
             case "next":
+                money.check_open(doc)
                 game.advance(doc, payload)
             case "again":
                 game.play_again(doc, payload.get("games_played"))
             case _:
                 raise ValueError("Unknown request")
+        money.settle(doc)
 
         # Decisions made in this request are filed separately, so the game document stays small
         decisions: list[rooms.Doc] = doc["record"]
@@ -269,14 +308,15 @@ def game_api(payload: object) -> dict[str, Any]:
         if json.dumps(doc, sort_keys=True) == before:
             if op == "state" and payload.get("version") == doc["version"]:
                 return {"unchanged": True} | rooms.agent_wait(doc)
-            return result | {"view": game.view(doc, person)} | rooms.agent_wait(doc)
+            return result | answer(doc, person) | rooms.agent_wait(doc)
 
+        money.touch(doc)
         expected: int = doc["version"]
         doc["version"] = expected + 1
         if STORE.update(doc, expected):
             for offset, decision in enumerate(decisions):
                 STORE.log(doc["id"], first_sequence + offset, decision, doc["expires"])
-            return result | {"view": game.view(doc, person)} | rooms.agent_wait(doc)
+            return result | answer(doc, person) | rooms.agent_wait(doc)
 
     raise ValueError("The game is busy. Try again.")
 

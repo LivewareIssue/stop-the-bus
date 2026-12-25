@@ -7,12 +7,12 @@
 <link rel="icon" href="data:,">
 <title>Card games</title>
 <link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="assets/menu.css">
 </head>
 <body>
 <div class="app">
   <header>
-    <h1 id="title">Card games</h1>
-    <span class="sub" id="sub"></span>
+    <h1 id="title">All games</h1>
   </header>
   <main id="main"></main>
   <div class="actions" id="actions"></div>
@@ -21,9 +21,14 @@
     <span class="links"></span>
   </footer>
 </div>
+<script src="assets/avatar.js"></script>
+<script src="assets/accounts.js"></script>
+<script src="assets/menu.js"></script>
 <script>
 "use strict";
 // The front page: the games on offer, and the games this phone has taken part in.
+if (new URLSearchParams(location.search).has("anonymous")) { try { Accounts.playAnonymously(); Menu.refresh(); } catch (e) { /* asked again next time */ } }
+else if (!Accounts.current() && !Accounts.isAnonymous()) location.replace("login/");
 const GAMES = {
   stopbus: { name: "Stop the Bus", path: "play/", about: "Three cards each. Build a flush or a prile and stop the bus. 2 to 8 players." },
   trumps: { name: "Trumps", path: "trumps/", about: "Knockout whist with a dog’s chance. 2 to 7 players." },
@@ -36,28 +41,6 @@ const TRACKERS = {
   blob: { name: "Blob tracker", path: "blob-tracker/", about: "Enter the bids and the tricks, and it keeps the scoreboard." },
 };
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
-function recall(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
-
-// Games remembered on this phone, newest first. Older Stop the Bus games only left their key.
-function rememberedGames() {
-  let list = [];
-  try { list = JSON.parse(recall("stb-games") || "[]"); } catch (e) { list = []; }
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key.startsWith("stb-key-")) continue;
-      const id = key.slice(8);
-      if (id && id !== "null" && !list.some(g => g.id === id)) list.push({ id, key: localStorage.getItem(key), kind: "stopbus", at: 0 });
-    }
-  } catch (e) { /* storage unavailable */ }
-  return list.filter(g => g && g.id && g.key && GAMES[g.kind]).slice(0, 8);
-}
-function forget(id) {
-  try {
-    localStorage.removeItem("stb-key-" + id);
-    localStorage.setItem("stb-games", JSON.stringify(JSON.parse(recall("stb-games") || "[]").filter(g => g.id !== id)));
-  } catch (e) { /* not essential */ }
-}
 function describe(view) {
   const names = (view.seats ? view.seats.map(s => s.name) : view.people).join(", ");
   let where = "";
@@ -73,7 +56,6 @@ function describe(view) {
 }
 
 const main = document.getElementById("main");
-document.getElementById("sub").textContent = "";
 function category(title, entries) {
   const menu = el("section", "menu");
   menu.append(el("span", "label", title));
@@ -87,24 +69,41 @@ function category(title, entries) {
 category("Online games", GAMES);
 category("Game trackers, for a real table", TRACKERS);
 
-const mine = rememberedGames();
+Accounts.catchUp().then(changed => { if (changed) Menu.refresh(); });
+const mine = Accounts.phoneGames();
 if (mine.length) {
   const block = el("section", "block tight");
   block.append(el("span", "label", "Your games on this phone"));
   main.append(block);
+  const status = document.getElementById("status");
   for (const game of mine) {
-    const a = el("a", "resume"); a.href = GAMES[game.kind].path + "?g=" + encodeURIComponent(game.id) + "&k=" + encodeURIComponent(game.key);
+    const row = el("div", "resume-row"), a = el("a", "resume"); a.href = GAMES[game.kind].path + "?g=" + encodeURIComponent(game.id) + "&k=" + encodeURIComponent(game.key);
     const title = el("b", null, GAMES[game.kind].name), detail = el("small", null, "Checking…");
     a.append(title, el("span", "go", "Open"), detail);
-    block.append(a);
-    fetch("api/game", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "state", game: game.id, key: game.key }) })
-      .then(r => r.json().then(body => ({ ok: r.ok, status: r.status, body })))
-      .then(({ ok, status, body }) => {
-        if (ok && body.view) { const d = describe(body.view); title.textContent = GAMES[game.kind].name + " · " + d.where; detail.textContent = d.names; }
-        else if (status === 400) { forget(game.id); a.remove(); if (!block.querySelector("a")) block.remove(); }
-        else detail.textContent = "Could not check this game just now.";
-      })
-      .catch(() => { detail.textContent = "Could not check this game just now."; });
+    row.append(a); block.append(row);
+    const drop = () => { Accounts.forgetGame(game.id); row.remove(); if (!block.querySelector("a")) block.remove(); };
+    const update = ({ view, money, ended, can_end }) => {
+      Accounts.recordGame(game.id, game.kind, money); Menu.refresh();   // Before dropping it, in case its money has come back
+      if (ended || (money && money.closed)) { drop(); return; }
+      const d = describe(view); title.textContent = GAMES[game.kind].name + " · " + d.where; detail.textContent = d.names;
+      if (can_end) row.append(endButton(game, view, money, update));
+    };
+    Accounts.askAfter(game.id, game.key).then(update).catch(e => {
+      if (/does not exist|not for this game/.test(e.message)) drop(); else detail.textContent = "Could not check this game just now.";
+    });
+  }
+  // Only for whoever created the game. It ends it for everyone
+  function endButton(game, view, money, update) {
+    const b = el("button", "btn", "End game"); b.type = "button";
+    b.setAttribute("aria-label", "End this game of " + GAMES[game.kind].name);
+    b.addEventListener("click", async () => {
+      const others = (view.people ? view.people.length : view.seats.filter(s => s.kind === "human").length) > 1;
+      if (!confirm("End this game of " + GAMES[game.kind].name + (others ? " for everyone?" : "?") + (money && money.game ? " The pot goes back to the people who paid into it." : ""))) return;
+      b.disabled = true; status.textContent = "";
+      try { update(await Accounts.askAfter(game.id, game.key, "end")); }
+      catch (e) { b.disabled = false; status.textContent = "Couldn’t end the game. " + e.message; }
+    });
+    return b;
   }
 }
 </script>

@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Account · Card games</title>
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/menu.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Account</h1>
+  </header>
+  <main id="main"></main>
+  <div class="actions" id="actions" hidden></div>
+  <footer>
+    <span class="status" id="status" role="status"></span>
+  </footer>
+</div>
+<script src="../assets/avatar.js"></script>
+<script src="../assets/accounts.js"></script>
+<script src="../assets/menu.js"></script>
+<script src="../assets/room.js"></script>
+<script>
+"use strict";
+// One person's games and loans, and how everyone stands.
+const TABS = { games: "Games", loans: "Loans", everyone: "Everyone" };
+let tab = TABS[params.get("tab")] ? params.get("tab") : "games", whose = params.get("who"), repaying = null;
+
+function costText(what, { count }) {
+  const words = { knock: ["knock", "knocks"], blob: ["blob", "blobs"], hand: ["hand", "hands"], life: ["life", "lives"] }[what];
+  return words ? count + " " + words[count === 1 ? 0 : 1] : "start";
+}
+function paidText(game) { return "Paid " + Money.brief(game.cost) + ": " + Object.entries(game.paid).map(([what, paid]) => costText(what, paid)).join(", "); }
+function change(pennies) { return el("b", "amount " + Menu.tone(pennies), Money.change(pennies)); }
+function time(at) { return new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); }
+
+function drawGames(main, account) {
+  const going = account.games.filter(g => !g.ended), done = account.games.filter(g => g.ended && g.cost).sort((a, b) => b.at - a.at);
+  if (going.length) {
+    const block = el("section", "block tight"); block.append(el("span", "label", "Being played"));
+    for (const game of going) {
+      const [name, path] = Accounts.GAMES[game.kind], a = el("a", "resume"); a.href = "../" + path + "?g=" + encodeURIComponent(game.id);
+      a.append(el("b", null, name), el("span", "go", "Open"), el("small", null, "You’ve put in " + Money.brief(game.cost) + " so far"));
+      block.append(a);
+    }
+    main.append(block);
+  }
+  const days = new Map();
+  for (const game of done) { const day = Accounts.day(game.at); days.set(day, (days.get(day) || []).concat(game)); }
+  for (const [day, games] of days) {
+    const block = el("section", "block tight"), top = el("div", "label-row");
+    top.append(el("span", "label", Accounts.dayName(day)), change(games.reduce((sum, g) => sum + g.won - g.cost, 0)));
+    block.append(top);
+    for (const game of games) {
+      const row = el("details", "past"), summary = el("summary");
+      summary.append(el("span", null, Accounts.GAMES[game.kind][0]), change(game.won - game.cost));
+      row.append(summary, el("p", "note", paidText(game) + "."),
+        el("p", "note", game.refunded ? "Nobody took the pot, so you got your money back." : game.won ? "Won " + Money.brief(game.won) + " from the " + Money.brief(game.pot) + " pot." : "The pot was " + Money.brief(game.pot) + "."),
+        el("p", "note", "Finished at " + time(game.at) + "."));
+      block.append(row);
+    }
+    main.append(block);
+  }
+  if (!done.length) main.append(el("p", "note", "Games you play for money will be listed here, by day. Turn on Money when you create a game."));
+}
+
+function repayAmounts(most) { return [100, 200, 500].filter(amount => amount < most).concat(most); }
+function drawLoans(main, account, mine) {
+  const block = el("section", "block tight"), most = Math.min(account.balance, account.owed), names = { start: "Starting loan", more: "Ran out", repay: "Repaid" };
+  block.append(el("span", "label", mine ? "Your loans" : account.name + "’s loans"));
+  for (const loan of [...account.loans].reverse()) {
+    const row = el("div", "loan"), when = Accounts.dayName(Accounts.day(loan.at));
+    row.append(el("b", null, names[loan.why]), el("span", "amount", Money.change(loan.amount)), el("small", null, when + (loan.kind ? ", during " + Accounts.GAMES[loan.kind][0] : "") + ". Owed " + Money.full(loan.owed) + " after"));
+    block.append(row);
+  }
+  main.append(block);
+  if (!mine || most <= 0) return;
+  const pay = el("section", "block");
+  if (repaying === null) pay.append(textButton("btn", "Repay the bank", () => { repaying = most; draw(); }));
+  else {
+    repaying = Math.min(repaying, most);
+    pay.append(el("span", "label", "How much?"), optionButtons("How much to repay", repayAmounts(most).map(amount => [Money.brief(amount), amount]), repaying, amount => { repaying = amount; draw(); }));
+    const two = el("div", "two");
+    two.append(textButton("btn", "Cancel", () => { repaying = null; draw(); }), textButton("btn primary", "Repay " + Money.brief(repaying), () => {
+      try { Accounts.repay(account.id, repaying); repaying = null; draw(); } catch (e) { document.getElementById("status").textContent = e.message; }
+    }));
+    pay.append(two);
+  }
+  main.append(pay);
+}
+
+function drawEveryone(main, me) {
+  const block = el("section", "block tight"), people = Accounts.all().sort((a, b) => b.overall - a.overall);
+  if (!people.length) { main.append(el("p", "note", "Nobody has created an account on this phone yet.")); return; }
+  for (const person of people) {
+    const row = button("person", () => show("loans", person.id)), who = el("span", "person-who"), figures = el("span", "person-money");
+    who.append(el("b", null, person.name + (me && person.id === me.id ? " (you)" : "")), el("small", null, person.owed ? "Owes the bank " + Money.full(person.owed) : "Owes nothing"));
+    figures.append(el("b", null, Money.full(person.balance)), el("small", Menu.tone(person.overall), Money.change(person.overall)));
+    row.append(Avatar.draw(person.look, { crop: "head" }), who, figures); block.append(row);
+  }
+  main.append(block, el("p", "note", "The top figure is their balance. Under it is how far up or down they are once loans are taken off. Tap someone to see their loans."),
+    el("p", "note", "Accounts are kept in this browser for now, so this only lists people who created theirs on this phone."));
+}
+
+function show(nextTab, who) {
+  tab = nextTab; whose = who || null; repaying = null;
+  const address = new URL(location.href); address.searchParams.set("tab", tab);
+  if (whose) address.searchParams.set("who", whose); else address.searchParams.delete("who");
+  history.replaceState(null, "", address); draw();
+}
+function draw() {
+  const main = document.getElementById("main"), me = Accounts.current(), account = tab === "loans" && Accounts.get(whose) || me, back = Accounts.wayBack();
+  main.replaceChildren();
+  if (back) { const a = el("a", "btn", "Back to your game"); a.href = back; main.append(a); }
+  const tabs = el("div", "options tabs");
+  for (const [id, name] of Object.entries(TABS)) {
+    const b = textButton("btn" + (id === tab ? " on" : ""), name, () => show(id)); b.setAttribute("aria-pressed", String(id === tab)); tabs.append(b);
+  }
+  if (account && tab !== "everyone") main.append(Menu.standing(account, me && account.id === me.id ? "Balance" : account.name + "’s balance"));
+  main.append(tabs);
+  if (tab === "everyone") drawEveryone(main, me);
+  else if (!account) { const a = el("a", "btn primary", "Log in"); a.href = Accounts.page("login/", true); main.append(el("p", "note", "Log in to see your games and loans."), a); }
+  else if (tab === "games") drawGames(main, account);
+  else drawLoans(main, account, me && account.id === me.id);
+}
+Menu.show(null);   // The figures are on the page itself
+draw();
+Accounts.catchUp().then(changed => { if (changed) draw(); });
+</script>
+</body>
+</html>

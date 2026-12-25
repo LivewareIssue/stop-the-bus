@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Settings · Card games</title>
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/menu.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Settings</h1>
+  </header>
+  <main id="main"></main>
+  <div class="actions" id="actions"></div>
+  <footer>
+    <span class="status" id="status" role="status"></span>
+  </footer>
+</div>
+<script src="../assets/avatar.js"></script>
+<script src="../assets/accounts.js"></script>
+<script src="../assets/menu.js"></script>
+<script src="../assets/room.js"></script>
+<script>
+"use strict";
+// What someone can change about their account. Opened by tapping your avatar in the menu.
+const back = Accounts.wayBack(), main = document.getElementById("main");
+let naming = false;   // Whether they are typing a new name
+
+function linkButton(text, href) { const a = el("a", "btn", text); a.href = href; return a; }
+function nameForm(block, me) {
+  const label = el("label", "label", "Your name"), input = el("input"), problem = el("p", "err"), two = el("div", "two");
+  input.type = "text"; input.maxLength = Accounts.MAX_NAME; input.value = me.name; input.autocomplete = "nickname"; input.id = label.htmlFor = "name";
+  problem.setAttribute("role", "alert"); problem.hidden = true;
+  const finish = () => { naming = false; Menu.refresh(); draw(); };
+  const save = () => {
+    try { Accounts.rename(me.id, input.value); } catch (e) { problem.textContent = e.message; problem.hidden = false; return; }
+    finish();
+  };
+  input.addEventListener("input", () => { problem.hidden = true; });
+  input.addEventListener("keydown", event => { if (event.key === "Enter") save(); });
+  two.append(textButton("btn", "Cancel", finish), textButton("btn primary", "Save", save));
+  block.append(label, input, problem, two);
+}
+function draw() {
+  const me = Accounts.current(), block = el("section", "block"), picture = el("div", "big-face");
+  main.replaceChildren();
+  if (back) main.append(linkButton("Back to your game", back));
+  picture.append(Avatar.draw(me.look, { name: "Your avatar" })); block.append(picture); main.append(block);
+  if (naming) { nameForm(block, me); document.getElementById("name").select(); return; }
+  block.append(el("b", "big-name", me.name), linkButton("Change your avatar", Accounts.page("avatar/", true)),
+    textButton("btn", "Change your name", () => { naming = true; draw(); }));
+}
+if (!Accounts.current()) location.replace(Accounts.page("login/", true));
+else {
+  draw();
+  document.getElementById("actions").append(textButton("btn danger", "Log out", () => { Accounts.logOut(); location.replace(Accounts.page("login/", back)); }));
+}
+</script>
+</body>
+</html>

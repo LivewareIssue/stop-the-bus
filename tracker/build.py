@@ -21,6 +21,7 @@ SITE_FILES: tuple[str, ...] = (
     "sevens.py",
     "blob.py",
     "blob_net.json",
+    "money.py",
     "store.py",
     "home.html",
     "play.html",
@@ -29,10 +30,18 @@ SITE_FILES: tuple[str, ...] = (
     "blob.html",
     "blob-tracker.html",
     "tracker.html",
+    "avatar.html",
+    "login.html",
+    "account.html",
+    "settings.html",
     "site.css",
+    "menu.css",
     "room.js",
     "tricks.js",
     "blob.js",
+    "avatar.js",
+    "accounts.js",
+    "menu.js",
 )
 
 
