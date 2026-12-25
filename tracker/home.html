@@ -27,6 +27,7 @@
 const GAMES = {
   stopbus: { name: "Stop the Bus", path: "play/", about: "Three cards each. Build a flush or a prile and stop the bus. 2 to 8 players." },
   trumps: { name: "Trumps", path: "trumps/", about: "Knockout whist with a dog’s chance. 2 to 7 players." },
+  sevens: { name: "Sevens", path: "sevens/", about: "Build each suit up and down from its 7. First to run out of cards wins. 2 to 8 players." },
 };
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
 function recall(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
@@ -57,8 +58,9 @@ function describe(view) {
   if (view.phase === "lobby") where = "waiting room";
   else if (view.phase === "game_over") where = "finished";
   else if (view.kind === "trumps") where = "hand " + view.hand_number + " of 7";
+  else if (view.kind === "sevens") where = "in play";
   else where = "round " + view.round_number;
-  const turn = view.kind === "trumps" ? view.turn : view.current;
+  const turn = view.kind === "stopbus" ? view.current : view.turn;
   const yours = view.phase !== "lobby" && view.phase !== "game_over" && turn === view.you;
   return { names, where: where + (yours ? " · your turn" : "") };
 }

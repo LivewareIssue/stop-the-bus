@@ -3,9 +3,10 @@
 It serves a home page, the online games, and the Stop the Bus table tracker:
 
 - `home.html` lists the games and the games this phone has taken part in.
-- `play.html` (Stop the Bus) and `trumps.html` (Trumps) are online games for any mix of
-  people and agents. They share a stylesheet and the waiting-room code in `room.js`. Their
-  endpoint `api/game` runs each game on the server and keeps it in a store between requests.
+- `play.html` (Stop the Bus), `trumps.html` (Trumps) and `sevens.html` (Sevens) are online
+  games for any mix of people and agents. They share a stylesheet and the waiting-room code in
+  `room.js`. Their endpoint `api/game` runs each game on the server and keeps it in a store
+  between requests.
 - `tracker.html` is for following a real game of Stop the Bus. Its endpoint `api/advise` asks
   the rules-based SimpleAgent what it would do with a hand and keeps no state.
 
@@ -23,6 +24,7 @@ from typing import Any
 
 import online
 import rooms
+import sevens
 import trumps
 from store import Store, default_store
 
@@ -40,6 +42,7 @@ PAGES: dict[str, str] = {
     "": (HERE / "home.html").read_text(encoding="utf-8"),
     "play": (HERE / "play.html").read_text(encoding="utf-8"),
     "trumps": (HERE / "trumps.html").read_text(encoding="utf-8"),
+    "sevens": (HERE / "sevens.html").read_text(encoding="utf-8"),
     "tracker": (HERE / "tracker.html").read_text(encoding="utf-8"),
 }
 # Files the pages load, with their content types
@@ -182,7 +185,7 @@ def advise(payload: object) -> dict[str, Any]:
 SAVE_ATTEMPTS: int = 4
 
 # The games the site can host. Each module runs one kind of game on a room's document.
-GAMES: dict[str, Any] = {online.KIND: online, trumps.KIND: trumps}
+GAMES: dict[str, Any] = {online.KIND: online, trumps.KIND: trumps, sevens.KIND: sevens}
 
 
 def game_api(payload: object) -> dict[str, Any]:

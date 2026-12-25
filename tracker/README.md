@@ -2,9 +2,9 @@
 
 A small site for playing card games on phones, served by one AWS Lambda function.
 
-- **Stop the Bus** (`play/`) and **Trumps** (`trumps/`) are online games for any mix of people
-  and rules-based agents. One person creates a game and gets a single link to send round;
-  everyone who opens it takes a place in a waiting room, the host chooses how many agents sit
+- **Stop the Bus** (`play/`), **Trumps** (`trumps/`) and **Sevens** (`sevens/`) are online
+  games for any mix of people and rules-based agents. One person creates a game and gets a
+  single link to send round; everyone who opens it takes a place in a waiting room, the host chooses how many agents sit
   in, and then deals. Each person plays on their own phone and only sees their own cards. The
   server deals and runs the game.
 - **The table tracker** (`tracker/`) is for a real game of Stop the Bus. You record what
@@ -34,8 +34,8 @@ are shared (`rooms.py`, `store.py`, `room.js`).
   variable. Requests without it get a 404.
 - `POST api/game` serves the online games. A game is one small JSON document; each request
   loads it, applies one move, lets the agents play until a person is needed again, and saves
-  it. `online.py` does this for Stop the Bus on the simulation engine; `trumps.py` holds the
-  rules of Trumps and a simple agent for its agent seats.
+  it. `online.py` does this for Stop the Bus on the simulation engine; `trumps.py` and
+  `sevens.py` each hold the rules of their game and a simple agent for its agent seats.
   Once someone has joined, their link carries their own key, and a person is only ever sent
   their own hand.
 - `store.py` keeps those documents: in memory when run locally, in a DynamoDB table when

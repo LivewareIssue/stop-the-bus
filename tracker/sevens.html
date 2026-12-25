@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Sevens</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1 id="title">Sevens</h1>
+    <span class="sub" id="sub"></span>
+  </header>
+  <main id="main"></main>
+  <div class="actions" id="actions"></div>
+  <footer>
+    <span class="status" id="status" role="status"></span>
+    <span class="links"><a id="again" href="./">New game</a><a href="../">All games</a></span>
+  </footer>
+</div>
+<script src="../assets/room.js"></script>
+<script>
+"use strict";
+// Sevens: how one person's view of the game is drawn. The waiting room, the cards and the
+// conversation with the server are in room.js.
+const RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+
+function value(code) { return RANKS.indexOf(parse(code).rank) + 1; }
+function cards(n) { return n + (n === 1 ? " card" : " cards"); }
+function myTurn() { return view.phase === "play" && view.turn === view.you; }
+function play(code) { return () => act({ type: "play", card: code }); }
+
+function lastMove(seat) {
+  const last = view.seats[seat].last, did = el("span", "did");
+  if (!last) did.append("yet to play");
+  else if (last.type === "play") did.append("played ", chip(last.card));
+  else did.append(last.took ? "knocked, +1" : "knocked");
+  return did;
+}
+
+function renderPlayers(main) {
+  const row = el("section", "players"), n = view.seats.length;
+  for (let step = 1; step < n; step++) {
+    const seat = (view.you + step) % n, s = view.seats[seat];
+    const box = el("div", "player" + (view.phase === "play" && view.turn === seat ? " turn" : ""));
+    box.append(el("b", null, s.name), el("span", null, cards(s.cards)), lastMove(seat));
+    row.append(box);
+  }
+  main.append(row);
+}
+
+// One place on the board: a card already played, a place open to the next card, or nothing yet
+function placeEl(code, played) {
+  const c = parse(code), s = SUITS[c.suit], yours = view.legal.includes(code), open = view.open.includes(code);
+  const cls = "place" + (c.rank === "7" ? " seven" : "") + (s[2] ? " red" : "");
+  if (!played && !open) return el("div", cls);
+  const n = yours ? button(cls + " open yours", play(code)) : el("div", cls + (played ? " played-card" : " open"));
+  if (!yours) n.setAttribute("role", "img");
+  n.setAttribute("aria-label", cardName(code) + (played ? "" : yours ? ", you can play this" : ", open"));
+  n.append(el("span", null, c.rank), el("span", null, s[0]));
+  return n;
+}
+
+function renderBoard(main) {
+  const board = el("section", "block sevens-board");
+  for (const letter of Object.keys(SUITS)) {
+    const run = view.board[letter], column = el("div", "suit-column");
+    for (const rank of RANKS.slice().reverse()) {
+      const code = rank + letter, v = value(code);
+      column.append(placeEl(code, run && v >= run[0] && v <= run[1]));
+    }
+    board.append(column);
+  }
+  const side = el("div", "extra"), pile = el("div", "card" + (view.pile ? " back" : " none"));
+  pile.setAttribute("role", "img");
+  pile.setAttribute("aria-label", view.pile ? "Extra pile, face down" : "The extra pile is empty");
+  side.append(el("span", "label", "Extra"), pile, el("span", null, view.pile ? cards(view.pile) : "none left"));
+  board.append(side);
+  main.append(board);
+}
+
+function renderTurn(actions) {
+  const heading = text => {
+    const row = el("div", "label-row");
+    row.append(el("h2", null, text), el("span", "sub", cards(view.hand.length) + " left"));
+    actions.append(row);
+  };
+  if (view.phase === "game_over") {
+    actions.append(el("p", "say", view.winner === view.you ? "You win the game!" : view.seats[view.winner].name + " wins the game."));
+    return;
+  }
+  if (!myTurn()) { heading("Waiting for " + view.seats[view.turn].name + "…"); return; }
+  heading("Your turn");
+  if (view.can_knock) {
+    actions.append(el("p", "note", "None of your cards fit, so you have to knock."));
+    actions.append(textButton("btn primary", view.pile ? "Knock and take a card" : "Knock", () => act({ type: "knock" })));
+  } else if (view.opening) actions.append(el("p", "note", "You hold the 7 of diamonds, so you start. Tap it to play it."));
+  else {
+    const note = el("p", "note");
+    if (view.drawn) note.append("You knocked and took ", chip(view.drawn), ". ");
+    note.append("Tap a bright card" + (view.drawn ? "." : ", or its place on the board."));
+    actions.append(note);
+  }
+}
+
+function renderHand(actions) {
+  const row = el("div", "cards sevens-hand"), mine = myTurn();
+  for (const code of view.hand) {
+    const ok = view.legal.includes(code);
+    row.append(cardEl(code, ok ? play(code) : null, (mine && !ok ? "dim" : "") + (code === view.drawn ? " new" : "")));
+  }
+  if (view.hand.length) actions.append(row);
+}
+
+startRoom({
+  kind: "sevens",
+  name: "Sevens",
+  blurb: "Build each suit up and down from its 7. Play a card if you can, knock if you can’t, and be the first to run out.",
+  settings: [],
+  maxPlayers: 8,
+  subtitle: v => v.phase === "game_over" ? "Game over" : v.turn === v.you ? "Your turn" : v.seats[v.turn].name + "’s turn",
+  waiting: v => v.phase === "game_over" || v.turn !== v.you,
+  render(main, actions) {
+    renderPlayers(main);
+    renderBoard(main);
+    renderTurn(actions);
+    renderHand(actions);
+    if (view.phase === "game_over") actions.append(textButton("btn primary", "Play again", () => send({ op: "again", games_played: view.games_played })));
+  },
+});
+</script>
+</body>
+</html>

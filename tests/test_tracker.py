@@ -25,7 +25,7 @@ def advise(body: object) -> tuple[int, dict[str, Any]]:
 
 
 def test_pages_are_served_only_with_the_token() -> None:
-    for folder in ("", "play/", "trumps/", "tracker/"):
+    for folder in ("", "play/", "trumps/", "sevens/", "tracker/"):
         page = request("GET", f"/test-token/{folder}")
         assert page["statusCode"] == 200, folder
         assert page["headers"]["content-type"].startswith("text/html")
@@ -55,7 +55,7 @@ def test_shared_files_are_served_with_their_types() -> None:
 def test_every_page_links_only_to_files_that_exist() -> None:
     import re
 
-    for folder in ("", "play/", "trumps/", "tracker/"):
+    for folder in ("", "play/", "trumps/", "sevens/", "tracker/"):
         page = request("GET", f"/test-token/{folder}")["body"]
         for link in re.findall(r'(?:href|src)="([^"#:]+)"', page):
             parts = [part for part in f"test-token/{folder}{link}".split("/") if part != "."]
