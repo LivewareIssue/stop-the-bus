@@ -28,6 +28,12 @@ const GAMES = {
   stopbus: { name: "Stop the Bus", path: "play/", about: "Three cards each. Build a flush or a prile and stop the bus. 2 to 8 players." },
   trumps: { name: "Trumps", path: "trumps/", about: "Knockout whist with a dog’s chance. 2 to 7 players." },
   sevens: { name: "Sevens", path: "sevens/", about: "Build each suit up and down from its 7. First to run out of cards wins. 2 to 8 players." },
+  blob: { name: "Blob", path: "blob/", about: "Bid how many tricks you will win, then win exactly that many. 3 to 7 players." },
+};
+// For following a game played with real cards. Nothing here is kept on the server.
+const TRACKERS = {
+  stopbus: { name: "Stop the Bus tracker", path: "tracker/", about: "Record what everyone does and ask the agent what it would play." },
+  blob: { name: "Blob tracker", path: "blob-tracker/", about: "Enter the bids and the tricks, and it keeps the scoreboard." },
 };
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
 function recall(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
@@ -58,6 +64,7 @@ function describe(view) {
   if (view.phase === "lobby") where = "waiting room";
   else if (view.phase === "game_over") where = "finished";
   else if (view.kind === "trumps") where = "hand " + view.hand_number + " of 7";
+  else if (view.kind === "blob") where = "hand " + view.hand_number + " of 13";
   else if (view.kind === "sevens") where = "in play";
   else where = "round " + view.round_number;
   const turn = view.kind === "stopbus" ? view.current : view.turn;
@@ -67,16 +74,18 @@ function describe(view) {
 
 const main = document.getElementById("main");
 document.getElementById("sub").textContent = "";
-const games = el("section", "menu");
-for (const kind of Object.keys(GAMES)) {
-  const a = el("a", "game-link"); a.href = GAMES[kind].path;
-  a.append(el("b", null, GAMES[kind].name), el("small", null, GAMES[kind].about));
-  games.append(a);
+function category(title, entries) {
+  const menu = el("section", "menu");
+  menu.append(el("span", "label", title));
+  for (const entry of Object.values(entries)) {
+    const a = el("a", "game-link"); a.href = entry.path;
+    a.append(el("b", null, entry.name), el("small", null, entry.about));
+    menu.append(a);
+  }
+  main.append(menu);
 }
-const tracker = el("a", "game-link"); tracker.href = "tracker/";
-tracker.append(el("b", null, "Stop the Bus table tracker"), el("small", null, "For a real table: record what everyone does and ask the agent what it would play."));
-games.append(tracker);
-main.append(games);
+category("Online games", GAMES);
+category("Game trackers, for a real table", TRACKERS);
 
 const mine = rememberedGames();
 if (mine.length) {

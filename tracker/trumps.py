@@ -184,14 +184,14 @@ def legal_cards(doc: Doc, seat: int) -> list[str]:
     return following or list(hand)
 
 
-def beats(card: str, best: str, trumps: str) -> bool:
+def beats(card: str, best: str, trumps: str | None) -> bool:
     """Whether a card played after `best` takes the trick from it."""
     if suit(card) == suit(best):
         return strength(card) > strength(best)
     return suit(card) == trumps
 
 
-def winning_play(trick: list[Doc], trumps: str) -> Doc:
+def winning_play(trick: list[Doc], trumps: str | None) -> Doc:
     best: Doc = trick[0]
     for play in trick[1:]:
         if beats(play["card"], best["card"], trumps):
@@ -199,12 +199,12 @@ def winning_play(trick: list[Doc], trumps: str) -> Doc:
     return best
 
 
-def step(doc: Doc) -> None:
-    """Move on after a player has played or held."""
+def next_to_play(doc: Doc) -> bool:
+    """Move on after a player has played or held. Returns whether that ended the hand."""
     doc["index"] += 1
     if doc["index"] < len(doc["order"]):
         doc["turn"] = doc["order"][doc["index"]]
-        return
+        return False
 
     winner: int = winning_play(doc["trick"], doc["trumps"])["seat"]
     doc["tricks_won"][winner] += 1
@@ -212,10 +212,15 @@ def step(doc: Doc) -> None:
     doc["last_trick"] = {"plays": doc["trick"], "held": doc["held"], "winner": winner}
 
     if doc["tricks_played"] == doc["hand_size"]:
+        return True
+    # The winner leads, unless that was a dog's chance: then the player on their left does
+    begin_trick(doc, winner)
+    return False
+
+
+def step(doc: Doc) -> None:
+    if next_to_play(doc):
         finish_hand(doc)
-    else:
-        # The winner leads, unless that was a dog's chance: then the player on their left does
-        begin_trick(doc, winner)
 
 
 def play_card(doc: Doc, seat: int, card: str) -> None:

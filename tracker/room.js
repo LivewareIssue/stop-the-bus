@@ -6,6 +6,7 @@
 //   name        its title
 //   blurb       a sentence for the "new game" screen
 //   settings    number choices for a new game: [{ id, label, min, max, value }]
+//   minPlayers  the fewest players the game takes, if that is more than 2
 //   maxPlayers  the most players the game takes
 //   subtitle    view => text for the top-right corner while playing
 //   waiting     view => true while nothing can happen until someone else acts
@@ -149,7 +150,7 @@ function renderCreate(main, actions) {
   }
   const bt = el("div", "field"); bt.append(el("label", null, "Agents"), stepper(lobby.bots, 0, PAGE.maxPlayers - 1, v => { lobby.bots = v; render(); }));
   block.append(bt);
-  block.append(el("p", "note", "You can change the agents again in the waiting room. A game has 2 to " + PAGE.maxPlayers + " players in all."));
+  block.append(el("p", "note", "You can change the agents again in the waiting room. A game has " + (PAGE.minPlayers || 2) + " to " + PAGE.maxPlayers + " players in all."));
   main.append(block);
   actions.append(textButton("btn primary", busy ? "Setting up…" : "Create game", async () => {
     busy = true; problem = ""; render();

@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Blob tracker</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Blob tracker</h1>
+    <span class="sub" id="sub"></span>
+  </header>
+  <main id="main"></main>
+  <div class="actions" id="actions"></div>
+  <footer>
+    <button class="nav" id="undo" type="button">Undo</button>
+    <span class="links"><a id="fresh" href="#">New game</a><a href="../">All games</a></span>
+  </footer>
+</div>
+<script src="../assets/room.js"></script>
+<script src="../assets/tricks.js"></script>
+<script src="../assets/blob.js"></script>
+<script>
+"use strict";
+// Keeps score for a real game of Blob. The whole game stays in this browser as the players, who
+// dealt first, and a plain list of the numbers entered, so Undo just removes the last one.
+//
+// Each hand is entered in bidding order, dealer last: everyone's bid, then everyone's tricks. The
+// dealer's tricks are whatever is left, so a hand is one number short of two per player.
+const SAVED = "blob-tracker", FEWEST = 3, MOST = 7;
+let game = load();          // { names, dealer, entries, started }
+let editing = null;         // a finished hand being changed: { index, bids, won }
+
+function load() {
+  try {
+    const saved = JSON.parse(recall(SAVED));
+    if (saved && saved.names.length >= FEWEST && Array.isArray(saved.entries)) return saved;
+  } catch (e) { /* start afresh */ }
+  return { names: ["", "", ""], dealer: 0, entries: [], started: false };
+}
+function changed() { remember(SAVED, JSON.stringify(game)); draw(); }
+function perHand() { return 2 * game.names.length - 1; }
+
+// Work out every hand so far from the list of numbers. The last one may be part way through
+function hands() {
+  const n = game.names.length, list = [];
+  for (let index = 0; index < HAND_SIZES.length; index++) {
+    const numbers = game.entries.slice(index * perHand(), (index + 1) * perHand());
+    const dealer = (game.dealer + index) % n, size = HAND_SIZES[index];
+    const order = game.names.map((_, i) => (dealer + 1 + i) % n), bids = Array(n).fill(null), won = Array(n).fill(null);
+    order.forEach((player, i) => { bids[player] = numbers[i] ?? null; won[player] = numbers[n + i] ?? null; });
+    const done = numbers.length === perHand();
+    if (done) won[dealer] = size - won.reduce((sum, w) => sum + w, 0);
+    list.push({ index, cards: size, trumps: TRUMP_ORDER[index % TRUMP_ORDER.length], dealer, order, bids, won, done, entered: numbers.length });
+    if (!done) break;
+  }
+  return list;
+}
+function sum(numbers) { return numbers.reduce((total, n) => total + (n ?? 0), 0); }
+
+// Once every trick of a hand is placed nobody else can have won one, so those are filled in, and
+// Undo takes them back out along with the number that was entered
+function onlyNoughtsLeft() {
+  const hand = hands().pop();
+  return !hand.done && hand.entered > game.names.length && sum(hand.won) === hand.cards;
+}
+function enter(value) {
+  game.entries.push(value);
+  while (onlyNoughtsLeft()) game.entries.push(0);
+  changed();
+}
+function undo() {
+  do game.entries.pop(); while (onlyNoughtsLeft());
+  changed();
+}
+
+function renderSetup(main, actions) {
+  const block = el("section", "block");
+  block.append(el("span", "label", "Who is playing"), el("p", "note", "Enter everyone in the order they sit, going clockwise, and mark who deals first."));
+  game.names.forEach((name, i) => {
+    const row = el("div", "player-row"), input = el("input");
+    input.type = "text"; input.maxLength = 14; input.value = name; input.placeholder = "Player " + (i + 1); input.setAttribute("aria-label", "Player " + (i + 1));
+    input.addEventListener("input", () => { game.names[i] = input.value; remember(SAVED, JSON.stringify(game)); });
+    const deals = textButton("btn quiet" + (game.dealer === i ? " on" : ""), game.dealer === i ? "Deals first" : "Dealer?", () => { game.dealer = i; changed(); });
+    deals.setAttribute("aria-pressed", String(game.dealer === i));
+    row.append(input, deals); block.append(row);
+  });
+  const count = el("div", "field");
+  count.append(el("label", null, "Players"), stepper(game.names.length, FEWEST, MOST, n => {
+    game.names = Array.from({ length: n }, (_, i) => game.names[i] ?? "");
+    game.dealer = Math.min(game.dealer, n - 1); changed();
+  }));
+  block.append(count); main.append(block);
+  actions.append(textButton("btn primary", "Start keeping score", () => {
+    game.names = game.names.map((name, i) => name.trim() || "Player " + (i + 1));
+    game.entries = []; game.started = true; changed();
+  }));
+}
+
+function renderTable(main, hand) {
+  const block = el("section", "block tight"), bidding = hand.entered < game.names.length;
+  const next = hand.order[hand.entered % game.names.length], bids = sum(hand.bids);
+  block.append(el("span", "label", bidding ? "Bids: " + bids + " of " + hand.cards : bidsText(bids, hand.cards)));
+  for (const player of hand.order) {
+    const row = el("div", "seat" + (player === next ? " turn" : "")), did = el("div", "did tagline");
+    did.append(el("span", hand.bids[player] === null ? "dim" : null, hand.bids[player] === null ? "yet to bid" : "bid " + hand.bids[player] + (hand.won[player] === null ? "" : ", won " + hand.won[player])));
+    if (player === hand.dealer) did.append(el("span", "tag calm", "dealer"));
+    row.append(el("div", "who", game.names[player]), did); block.append(row);
+  }
+  main.append(block);
+}
+
+function renderEntry(actions, hand) {
+  const n = game.names.length, player = hand.order[hand.entered % n], name = game.names[player];
+  if (hand.entered < n) {
+    const left = hand.cards - sum(hand.bids), blocked = player === hand.dealer && left >= 0 ? left : null;
+    actions.append(el("h2", null, "What does " + name + " bid?"), numberKeys(hand.cards, blocked, enter));
+    const special = hand.cards === 4 ? "Blind: bid before looking at your cards." : hand.cards === 1 ? "On your head: look at everyone’s card but your own." : "";
+    const rule = blocked === null ? "" : name + " dealt, so cannot bid " + blocked + " and make the bids add up.";
+    if (rule || special) actions.append(el("p", "note", rule || special));
+  } else {
+    const left = hand.cards - sum(hand.won);
+    actions.append(el("h2", null, "How many tricks did " + name + " win?"), numberKeys(left, null, enter));
+    actions.append(el("p", "note", hand.entered === n ? "Play the hand, then enter the tricks." : left + " still to place. The dealer gets whatever is left."));
+  }
+}
+
+function renderEdit(main, actions) {
+  const size = HAND_SIZES[editing.index], bids = sum(editing.bids), won = sum(editing.won);
+  main.append(handLine(editing.index));
+  for (const [title, numbers] of [["Bids", editing.bids], ["Tricks won", editing.won]]) {
+    const block = el("section", "block"); block.append(el("span", "label", title + ": " + sum(numbers) + " of " + size));
+    game.names.forEach((name, i) => {
+      const row = el("div", "field"); row.append(el("span", null, name), stepper(numbers[i], 0, size, value => { numbers[i] = value; draw(); })); block.append(row);
+    });
+    main.append(block);
+  }
+  const wrong = won !== size ? "The tricks have to add up to " + size + "." : bids === size ? "The bids cannot add up to " + size + "." : "";
+  if (wrong) actions.append(el("p", "err", wrong));
+  const two = el("div", "two");
+  two.append(textButton("btn", "Cancel", () => { editing = null; draw(); }), textButton("btn primary", "Save changes", () => {
+    const { order } = hands()[editing.index];
+    game.entries.splice(editing.index * perHand(), perHand(), ...order.map(p => editing.bids[p]), ...order.slice(0, -1).map(p => editing.won[p]));
+    editing = null; changed();
+  }, !!wrong));
+  actions.append(two);
+}
+
+function draw() {
+  const main = document.getElementById("main"), actions = document.getElementById("actions"), sub = document.getElementById("sub");
+  main.textContent = ""; actions.textContent = "";
+  document.getElementById("undo").hidden = !game.started || editing !== null;
+  document.getElementById("undo").disabled = !game.entries.length;
+  document.getElementById("fresh").hidden = !game.started;
+  if (!game.started) { sub.textContent = "New game"; renderSetup(main, actions); return; }
+
+  const list = hands(), done = list.filter(hand => hand.done), current = list[list.length - 1];
+  if (editing) { sub.textContent = "Changing hand " + (editing.index + 1); renderEdit(main, actions); return; }
+  const scores = scoreboard("Scoreboard", game.names, done, index => { editing = { index, bids: done[index].bids.slice(), won: done[index].won.slice() }; draw(); });
+  if (current.done) {
+    const totals = blobTotals(game.names.length, done), fewest = Math.min(...totals);
+    sub.textContent = "Game over"; main.append(scores);
+    actions.append(el("p", "say", winnersText(totals.flatMap((n, i) => n === fewest ? [i] : []), i => game.names[i])));
+    actions.append(textButton("btn primary", "Play again", startAgain));
+    return;
+  }
+  sub.textContent = "Hand " + (current.index + 1) + " of " + HAND_SIZES.length;
+  main.append(handLine(current.index)); renderTable(main, current); main.append(scores);
+  renderEntry(actions, current);
+}
+function startAgain() { game.entries = []; game.started = false; editing = null; changed(); }
+
+document.getElementById("undo").addEventListener("click", undo);
+document.getElementById("fresh").addEventListener("click", event => {
+  event.preventDefault();
+  if (!game.entries.length || confirm("Clear this game’s scores and start again?")) startAgain();
+});
+draw();
+</script>
+</body>
+</html>
