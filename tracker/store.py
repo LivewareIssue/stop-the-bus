@@ -6,7 +6,8 @@ other: the slower request is told to look again.
 
 Accounts are kept as a history, which `accounts.py` describes. A move that costs somebody money is
 saved together with what it adds to the history, so that neither can happen without the other.
-Only `SqliteStore` keeps accounts. See TODO.md for what the hosted site would need.
+Only `SqliteStore` keeps accounts, and the sets of words that people import for Codenames. See
+TODO.md for what the hosted site would need.
 """
 
 import json
@@ -53,6 +54,9 @@ CREATE INDEX IF NOT EXISTS history_of_one_person ON history (who, number);
 CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, look TEXT NOT NULL,
     balance INTEGER NOT NULL, owed INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS word_sets (
+    name_key TEXT PRIMARY KEY, name TEXT NOT NULL, count INTEGER NOT NULL, words TEXT NOT NULL
 );
 """
 
@@ -195,6 +199,36 @@ class SqliteStore:
                     person["owed"],
                 ),
             )
+
+    # --- words for Codenames ---
+
+    def word_sets(self) -> list[tuple[str, int]]:
+        """The name of every set that has been imported, and how many words it has."""
+        rows = self.db.execute("SELECT name, count FROM word_sets ORDER BY name_key")
+        return [(name, count) for name, count in rows]
+
+    def word_set(self, name: str) -> list[str] | None:
+        found = self.db.execute(
+            "SELECT words FROM word_sets WHERE name_key = ?", (name.casefold(),)
+        ).fetchone()
+        return None if found is None else json.loads(found[0])
+
+    def save_word_sets(self, sets: dict[str, list[str]]) -> None:
+        """Add sets of words, in place of any with the same names."""
+        with self._together():
+            self.db.executemany(
+                "INSERT OR REPLACE INTO word_sets (name_key, name, count, words)"
+                " VALUES (?, ?, ?, ?)",
+                [
+                    (name.casefold(), name, len(words), compact(words))
+                    for name, words in sets.items()
+                ],
+            )
+
+    def remove_word_set(self, name: str) -> bool:
+        """Returns whether it was there."""
+        gone = self.db.execute("DELETE FROM word_sets WHERE name_key = ?", (name.casefold(),))
+        return gone.rowcount > 0
 
     def back_up(self, path: Path) -> None:
         """Copy everything into another file, which only appears once it is complete."""

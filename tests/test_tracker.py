@@ -17,6 +17,7 @@ FOLDERS = (
     *GAME_FOLDERS,
     "tracker/",
     "blob-tracker/",
+    "word-sets/",
     "login/",
     "account/",
     "settings/",

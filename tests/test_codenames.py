@@ -15,9 +15,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tracker"))
 import codenames  # noqa: E402
 import handler as tracker  # noqa: E402
 import rooms  # noqa: E402
+import word_sets  # noqa: E402
 from codenames import ASSASSIN, BLUE, NEUTRAL, RED  # noqa: E402
 from rooms import GameError  # noqa: E402
 from store import SqliteStore  # noqa: E402
+
+WORDS: list[str] = codenames.ORIGINAL["words"]
 
 
 class Clock:
@@ -104,7 +107,7 @@ def position(red: int = 9, blue: int = 8, **changes: Any) -> dict[str, Any]:
     doc.update(
         phase="guess",
         team=RED,
-        words=codenames.WORDS["everyday"][:25],
+        words=WORDS[:25],
         key=[RED] * 9 + [BLUE] * 8 + [NEUTRAL] * 7 + [ASSASSIN],
         turned=turned,
         clues=[{"team": RED, "word": "music", "number": 2, "guesses": []}],
@@ -121,12 +124,12 @@ def guess(doc: dict[str, Any], *cards: int, person: int = 2) -> None:
 
 
 def test_the_words_fit_on_their_cards_and_agents_know_them() -> None:
-    assert codenames.PACKS == ("everyday", "food", "screen", "places", "nature", "sport")
-    for name, pack in codenames.WORDS.items():
-        assert len(set(map(str.lower, pack))) == len(pack) >= 100, name
-        assert all(word.isalpha() and codenames.known(word) for word in pack), name
-        if name != "clues":
-            assert all(len(word) <= 10 and word[0].isupper() for word in pack), name
+    assert len(WORDS) == len({word.lower() for word in WORDS}) == 400
+    assert all(word_sets.fits(word) and word.istitle() for word in WORDS)
+    assert all(codenames.known(part) for word in WORDS for part in word.split())
+    clues = codenames.AGENT_CLUES
+    assert len(set(clues)) == len(clues) > 1500
+    assert all(codenames.known(clue) == clue for clue in clues)
 
 
 def test_agents_know_how_words_are_related() -> None:
@@ -134,6 +137,7 @@ def test_agents_know_how_words_are_related() -> None:
     assert like("Cat", "cat") == pytest.approx(1, abs=0.02)
     assert like("Doctor", "nurse") > like("Doctor", "cheese") + 0.3
     assert like("France", "paris") > like("Lemon", "paris") + 0.3
+    assert like("Ice Cream", "dessert") > like("Loch Ness", "dessert") + 0.3
     assert codenames.known("zzyzxian") is None and codenames.known("Basket-ball") == "basketball"
 
 
@@ -204,7 +208,7 @@ def test_only_the_host_starts_and_nobody_moves_afterwards() -> None:
 
 
 @pytest.mark.parametrize(
-    "wrong", [{"pack": "clues"}, {"pack": 1}, {"limit": 5}, {"limit": True}, {"money": True}]
+    "wrong", [{"pack": "Missing"}, {"pack": 1}, {"limit": 5}, {"limit": True}, {"money": True}]
 )
 def test_settings_that_do_not_exist_are_refused(wrong: dict[str, Any]) -> None:
     assert call({"op": "create", "kind": "codenames", "name": "Ann"} | wrong)[0] == 400
@@ -213,12 +217,11 @@ def test_settings_that_do_not_exist_are_refused(wrong: dict[str, Any]) -> None:
 # --- the board, and who sees what ---
 
 
-@pytest.mark.parametrize("pack", codenames.PACKS)
-def test_a_board_has_the_right_words_and_colours(pack: str) -> None:
-    table = four_people(pack=pack)
+def test_a_board_has_the_right_words_and_colours() -> None:
+    table = four_people()
     view = table.view(0)
     words = [card["word"] for card in view["cards"]]
-    assert len(set(words)) == 25 and set(words) <= set(codenames.WORDS[pack])
+    assert len(set(words)) == 25 and set(words) <= set(WORDS)
     first = view["team"]
     assert Counter(card["colour"] for card in view["cards"]) == {
         first: 9,
@@ -267,6 +270,7 @@ def test_a_clue_is_seen_by_everyone_and_starts_the_guessing() -> None:
         ("a" * 21, 1, "too long"),
         ("angel", 1, "too close to Angel"),
         ("Angels", 1, "too close to Angel"),
+        ("aliens", 1, "too close to Alien"),
         ("appletree", 1, "too close to Apple"),
         ("music", 10, "that many words left"),
         ("music", -1, "that many words left"),
@@ -283,13 +287,15 @@ def test_clues_that_break_the_rules_are_refused(word: Any, number: Any, why: str
 
 def test_a_word_that_has_been_turned_over_can_be_a_clue() -> None:
     doc = giving(red=8)
-    assert doc["words"][0] == "Anchor"
-    codenames.act(doc, 0, {"type": "clue", "word": "anchor", "number": 1})
+    assert doc["words"][0] == "Africa"
+    codenames.act(doc, 0, {"type": "clue", "word": "africa", "number": 1})
     assert doc["phase"] == "guess"
 
 
 def test_forms_of_a_word_are_too_close() -> None:
-    for clue, word in (("swimming", "Swim"), ("baker", "Bake"), ("Foxes", "Fox"), ("sea", "Sea")):
+    for clue, word in (("swimming", "Swim"), ("baker", "Bake"), ("Foxes", "Fox")):
+        assert codenames.too_close(clue, word)
+    for clue, word in (("ice", "Ice Cream"), ("creams", "Ice Cream"), ("divers", "Scuba Diver")):
         assert codenames.too_close(clue, word)
     for clue, word in (("carpet", "Car"), ("water", "Sea"), ("king", "Ring"), ("ice", "Mice")):
         assert not codenames.too_close(clue, word)
@@ -480,7 +486,7 @@ def test_agents_give_clues_that_the_rules_allow() -> None:
     sizes: Counter[int] = Counter()
     for seed in range(60):
         rng = random.Random(seed)
-        words = rng.sample(codenames.WORDS[codenames.PACKS[seed % 6]], 25)
+        words = rng.sample(WORDS, 25)
         doc = giving(words=words)
         rng.shuffle(doc["key"])
         clue = codenames.clue_from_agent(doc)
@@ -506,7 +512,7 @@ def test_whole_games_finish(seed: int) -> None:
     random.seed(seed)
     rng = random.Random(seed)
     people = 1 + seed % 5
-    table = Table(people, pack=codenames.PACKS[seed % 6])
+    table = Table(people)
     if seed % 2:
         table.ask(0, "sit", team=RED, clues=True)
     table.ask(0, "start")
@@ -558,11 +564,181 @@ def test_playing_again_passes_on_the_clues_and_changes_the_words() -> None:
     assert not words[0] & words[1] and not words[1] & words[2]
 
 
-def test_a_small_pack_starts_again_once_it_runs_out() -> None:
-    table = four_people(pack="sport")
+def test_no_word_comes_back_until_there_are_too_few_left() -> None:
+    import_words(words=WORDS[:60])
+    table = four_people(pack="Test")
     doc = tracker.STORE.get(table.game)
-    for _ in range(12):
+    for _ in range(3):
+        first = set(doc["words"])
         codenames.finish(doc, RED)
         codenames.play_again(doc, doc["games_played"])
+        assert len(set(doc["words"])) == 25 and not first & set(doc["words"])
+        codenames.finish(doc, RED)
+        codenames.play_again(doc, doc["games_played"])  # Ten are left, so they are shuffled again
         assert len(set(doc["words"])) == 25
-        assert len(doc["used"]) <= len(codenames.WORDS["sport"])
+
+
+def test_a_game_from_before_there_was_one_set_of_words_carries_on() -> None:
+    table = four_people()
+    doc = tracker.STORE.get(table.game)
+    for name in ("pool", "dealt", "agents"):
+        del doc[name]
+    doc |= {"pack": "food", "used": doc["words"], "version": doc["version"] + 1}
+    assert tracker.STORE.update(doc, doc["version"] - 1)
+    giver = 0 if doc["team"] == RED else 1
+    view = table.act(giver, {"type": "clue", "word": "zzyzxian", "number": 1})
+    assert view["phase"] == "guess" and [c["word"] for c in view["cards"]] == doc["words"]
+    doc = tracker.STORE.get(table.game)
+    codenames.finish(doc, RED)
+    codenames.play_again(doc, doc["games_played"])
+    assert set(doc["words"]) <= set(WORDS)
+
+
+# --- importing words ---
+
+
+def words_api(body: object) -> tuple[int, dict[str, Any]]:
+    event = {
+        "requestContext": {"http": {"method": "POST"}},
+        "rawPath": "/test-token/api/words",
+        "body": json.dumps(body),
+    }
+    response = tracker.handler(event)
+    return response["statusCode"], json.loads(response["body"])
+
+
+def import_words(name: Any = "Test", words: Any = WORDS[:30], **details: Any) -> dict[str, Any]:
+    body = {"op": "import", "sets": {"name": name, "words": words}} | details
+    status, answer = words_api(body)
+    assert status == 200, answer
+    return answer
+
+
+def set_names() -> list[str]:
+    return [each["name"] for each in words_api({"op": "list"})[1]["sets"]]
+
+
+def test_an_imported_set_can_be_played_with() -> None:
+    mine = [f"Friend {n}" for n in range(25)]
+    answer = import_words(" Our  friends ", mine)
+    assert answer["added"] == [{"name": "Our friends", "count": 25, "left_out": []}]
+    assert answer["sets"] == [
+        {"name": "Original", "count": 400, "imported": False},
+        {"name": "Our friends", "count": 25, "imported": True},
+    ]
+    view = four_people(pack="Our friends").view(0)
+    assert {card["word"] for card in view["cards"]} == set(mine)
+
+
+def test_several_sets_can_be_imported_at_once_or_not_at_all() -> None:
+    good, bad = {"name": "Good", "words": WORDS[:25]}, {"name": "Bad", "words": WORDS[:24]}
+    status, answer = words_api({"op": "import", "sets": [good, bad]})
+    assert status == 400 and answer["error"].startswith("Bad has 24 different words")
+    assert set_names() == ["Original"]
+    assert words_api({"op": "import", "sets": [good, good | {"name": "Also"}]})[0] == 200
+    assert set_names() == ["Original", "Also", "Good"]
+
+
+def test_words_that_do_not_fit_are_left_out_and_repeats_count_once() -> None:
+    long = ["Constantinople", "One two three four five", "!!!", "Two\u202elines"]
+    answer = import_words(words=[*WORDS[:26], *long, "", "  ", WORDS[0].upper(), "Scuba  Diver"])
+    assert answer["added"] == [{"name": "Test", "count": 27, "left_out": long}]
+    assert "Scuba Diver" in tracker.STORE.word_set("test")
+
+
+def test_replacing_a_set_has_to_be_agreed_to() -> None:
+    import_words("Films")
+    answer = import_words("films", WORDS[50:90])
+    assert answer["taken"] == ["Films"] and "added" not in answer
+    assert tracker.STORE.word_set("Films") == WORDS[:30]
+    import_words("films", WORDS[50:90], replace=True)
+    assert tracker.STORE.word_set("Films") == WORDS[50:90] and set_names()[1:] == ["films"]
+
+
+def test_a_game_keeps_its_words_when_the_set_is_removed() -> None:
+    import_words()
+    table = four_people(pack="Test")
+    status, answer = words_api({"op": "remove", "name": "Test"})
+    assert status == 200 and len(answer["sets"]) == 1
+    doc = tracker.STORE.get(table.game)
+    codenames.finish(doc, RED)
+    codenames.play_again(doc, doc["games_played"])
+    assert set(doc["words"]) <= set(WORDS[:30])
+    body = {"op": "create", "kind": "codenames", "name": "Ann", "pack": "Test"}
+    assert call(body) == (400, {"error": "That set of words has gone. Choose another"})
+    assert words_api({"op": "remove", "name": "Test"})[0] == 400
+    assert words_api({"op": "remove", "name": "Original"})[0] == 400
+
+
+@pytest.mark.parametrize(
+    "sets",
+    [
+        None,
+        [],
+        "words",
+        WORDS,
+        {"words": WORDS},
+        {"name": "Test"},
+        {"name": " ", "words": WORDS},
+        {"name": 1, "words": WORDS},
+        {"name": "Test", "words": "Holly"},
+        {"name": "Test", "words": [*WORDS, 7]},
+        {"name": "Test", "words": [f"Word {n}" for n in range(2001)]},
+        {"name": "x" * 31, "words": WORDS},
+        {"name": "original", "words": WORDS},
+        [{"name": "Test", "words": WORDS}, {"name": "TEST", "words": WORDS}],
+    ],
+)
+def test_anything_else_is_refused(sets: object) -> None:
+    status, answer = words_api({"op": "import", "sets": sets})
+    assert status == 400 and answer["error"]
+    assert set_names() == ["Original"]
+
+
+def test_agents_only_play_with_the_original_words() -> None:
+    import_words()
+    table = Table(3, pack="Test")
+    view = table.ask(0, "sit", team=RED, clues=True)["view"]
+    assert (view["agents"], view["bots"], view["ready"]) == (False, 0, False)
+    start = {"op": "start", "game": table.game, "key": table.keys[0]}
+    status, answer = call(start)
+    assert status == 400 and "needs a clue-giver" in answer["error"]
+
+    join = {"op": "join", "game": table.game, "code": view["join"], "name": "P3"}
+    table.keys.append(ok(join)["key"])
+    table.ask(1, "sit", team=BLUE, clues=True)
+    assert table.view(0)["ready"], "people who haven't chosen go where they are needed"
+    table.ask(3, "sit", team=RED, clues=False)
+    table.ask(2, "sit", team=RED, clues=False)
+    assert not table.view(0)["ready"], "nobody is guessing for blue"
+    assert call(start)[0] == 400
+    table.ask(3, "sit", team=BLUE, clues=False)
+    assert table.view(0)["ready"]
+    seats = ok(start)["view"]["seats"]
+    assert [seat["kind"] for seat in seats] == ["human"] * 4
+
+    # Whatever a phone says, agents can't be added, and nothing they think is noted
+    made = {"op": "create", "kind": "codenames", "pack": "Test", "agents": True, "words": ["x"]}
+    assert not ok(made)["view"]["agents"]
+    view = table.view(0)
+    giver = 0 if view["team"] == RED else 1
+    table.act(giver, {"type": "clue", "word": "zzyzxian", "number": 1})
+    assert tracker.STORE.decisions(table.game) == []
+
+
+def test_a_site_without_a_database_only_has_the_original_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tracker.STORE, "keeps_accounts", False, raising=False)
+    assert set_names() == ["Original"]
+    body = {"op": "import", "sets": {"name": "Test", "words": WORDS}}
+    assert words_api(body)[0] == 400
+    assert four_people().view(0)["phase"] == "clue"
+
+
+def test_imported_words_are_backed_up(tmp_path: Path) -> None:
+    import_words()
+    tracker.STORE.back_up(tmp_path / "copy.db")
+    copy = SqliteStore(tmp_path / "copy.db")
+    assert copy.word_sets() == [("Test", 30)]
+    copy.db.close()

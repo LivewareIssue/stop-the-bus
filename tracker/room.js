@@ -11,7 +11,9 @@
 //   minPlayers  the fewest players the game takes, if that is more than 2
 //   maxPlayers  the most players the game takes
 //   places      (main) => draw who is playing in the waiting room, if people choose their places.
-//               Agents fill whatever is left, so nobody chooses how many there are
+//               Any agents fill whatever is left, so nobody chooses how many there are. The view
+//               says when it is `ready` to start
+//   extras      (block) => add anything else to the choices for a new game
 //   board       true if the game has no hands of cards, and is drawn from the top down
 //   waiting     view => true while nothing can happen until someone else acts
 //   render      (main, actions) => draw the game from the global `view`
@@ -243,6 +245,7 @@ function renderCreate(main, actions) {
   const block = el("section", "block");
   nameField(block, lobby.money);
   for (const setting of PAGE.settings || []) block.append(settingRow(setting, lobby.settings[setting.id], v => { lobby.settings[setting.id] = v; render(); }));
+  if (PAGE.extras) PAGE.extras(block);
   if (!PAGE.places) {
     const bt = el("div", "field"); bt.append(el("label", null, "Agents"), stepper(lobby.bots, 0, PAGE.maxPlayers - 1, v => { lobby.bots = v; render(); }));
     block.append(bt);
@@ -302,7 +305,7 @@ function renderWaitingRoom(main, actions) {
   }
 
   if (!view.host) actions.append(el("p", "wait", "Waiting for " + view.people[0] + (PAGE.board ? " to start…" : " to deal…")));
-  else if (PAGE.board) actions.append(textButton("btn primary", "Start the game", () => send({ op: "start" })), el("p", "note", "Start once everyone is here. Nobody can take a place after that."));
+  else if (PAGE.board) actions.append(textButton("btn primary", view.ready ? "Start the game" : "Each team needs a clue-giver and a guesser", () => send({ op: "start" }), !view.ready), el("p", "note", "Start once everyone is here. Nobody can take a place after that."));
   else {
     actions.append(textButton("btn primary", total < view.min_players ? "Needs at least " + view.min_players + " players" : "Deal the cards to " + total + " players", () => send({ op: "start" }), total < view.min_players));
     actions.append(el("p", "note", "Deal once everyone is here. Nobody can take a place after that."));

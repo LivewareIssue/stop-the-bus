@@ -10,6 +10,8 @@ It serves a home page, the online games, the table trackers, and people's accoun
 - `tracker.html` is for following a real game of Stop the Bus. Its endpoint `api/advise` asks
   the rules-based SimpleAgent what it would do with a hand and keeps no state.
 - `blob-tracker.html` keeps score for a real game of Blob, entirely in the browser.
+- `word-sets.html` is for importing words to play Codenames with. Its endpoint `api/words` is in
+  `word_sets.py`.
 - `login.html`, `account.html`, `settings.html` and `avatar.html` are for people's accounts. Their
   endpoint `api/account` is in `accounts.py`. What a game played for money costs is worked out in
   `money.py`, and saved in people's accounts together with the move that costs it.
@@ -35,6 +37,7 @@ import online
 import rooms
 import sevens
 import trumps
+import word_sets
 from store import Store, default_store
 
 from stop_the_bus.Card import Card, Rank, Suit
@@ -54,6 +57,7 @@ PAGES: dict[str, str] = {
     "sevens": (HERE / "sevens.html").read_text(encoding="utf-8"),
     "blob": (HERE / "blob.html").read_text(encoding="utf-8"),
     "codenames": (HERE / "codenames.html").read_text(encoding="utf-8"),
+    "word-sets": (HERE / "word-sets.html").read_text(encoding="utf-8"),
     "blob-tracker": (HERE / "blob-tracker.html").read_text(encoding="utf-8"),
     "tracker": (HERE / "tracker.html").read_text(encoding="utf-8"),
     "avatar": (HERE / "avatar.html").read_text(encoding="utf-8"),
@@ -106,6 +110,7 @@ MAX_BODY_BYTES: dict[str, int] = {
     "api/advise": 2048,
     "api/game": 2048,
     "api/account": 4 * 1024 * 1024,
+    "api/words": 1024 * 1024,
 }
 
 
@@ -262,7 +267,10 @@ def game_api(payload: object) -> dict[str, Any]:
         kind: object = payload.get("kind", online.KIND)
         if kind not in GAMES:
             raise ValueError("Unknown game")
-        created: rooms.Doc = GAMES[kind].new_game(payload)
+        settings: rooms.Doc = payload
+        if kind == codenames.KIND:
+            settings = payload | word_sets.for_new_game(STORE, payload.get("pack"))
+        created: rooms.Doc = GAMES[kind].new_game(settings)
         money.set_up(created, payload)
         account: rooms.Doc | None = money.account_for(created, payload, STORE)
         created["people"][rooms.HOST] |= introduction(payload, account)
@@ -358,6 +366,7 @@ APIS: dict[str, Callable[[object], dict[str, Any]]] = {
     "api/advise": advise,
     "api/game": game_api,
     "api/account": account_api,
+    "api/words": lambda payload: word_sets.api(STORE, payload),
 }
 
 

@@ -46,6 +46,7 @@ function renderPlaces(main) {
     const [giver, ...guessers] = view.places.filter(p => p.team === team);
     const mine = p => p.person === view.you, person = p => {
       const row = el("div", "member"), agent = p.person === null, n = agent ? "Agent" : view.people[p.person];
+      if (agent && !view.agents) { row.append(el("span", "dim", "Nobody yet")); return row; }
       row.append(pictureOf(agent ? null : looks[p.person], n, agent), el("span", null, mine(p) ? n + " (you)" : n)); return row;
     };
     const move = (text, clues) => textButton("btn quiet", text, () => send({ op: "sit", team, clues }));
@@ -93,7 +94,7 @@ function renderWords(main) {
     const n = can ? button(cls, () => act({ type: "guess", card: index })) : el("div", cls);
     n.append(el("span", null, card.word));
     // Long words are drawn smaller, so that they fit
-    n.style.setProperty("--letters", Math.max(card.word.length, 6));
+    n.style.setProperty("--letters", Math.max(...card.word.split(" ").map(part => part.length), 6));
     if (card.colour) n.append(el("span", "unseen", ", " + COLOURS[card.colour] + (card.turned ? ", turned over" : "")));
     board.append(n);
   });
@@ -173,16 +174,30 @@ function renderTurn(actions) {
   if (yours) actions.append(textButton("btn", "End turn", () => act({ type: "stop" }), !given.guesses.length));
 }
 
+// The sets of words to choose from. The server is asked for any that people have imported
+const ORIGINAL = "Original";
+const words = { id: "pack", label: "Words", value: params.get("words") || ORIGINAL, choices: [[ORIGINAL, ORIGINAL]] };
+async function findWords() {
+  const { sets } = await Accounts.wordSets("list"), names = sets.map(set => set.name);
+  words.choices = names.map(name => [name, name]);
+  if (!names.includes(lobby.settings.pack)) lobby.settings.pack = ORIGINAL;
+  render();
+}
+
 startRoom({
   kind: "codenames",
   name: "Codenames",
   settings: [
-    { id: "pack", label: "Words", value: "everyday", choices: [["Everyday", "everyday"], ["Food and drink", "food"], ["Film and TV", "screen"], ["Places", "places"], ["Nature", "nature"], ["Sport and games", "sport"]] },
+    words,
     { id: "limit", label: "Timer", value: 0, options: [["Off", 0], ["1m", 60], ["2m", 120], ["3m", 180]] },
   ],
   maxPlayers: 10,
   board: true,
   places: renderPlaces,
+  extras(block) {
+    if (!KEEPS_ACCOUNTS) return;   // Imported words are kept in the same place as accounts
+    const link = el("a", "btn", "Import words"); link.href = Accounts.page("word-sets/"); block.append(link);
+  },
   // Only a clue-giver with all the time in the world has nothing to look out for: a teammate can
   // turn over a word at any moment
   waiting: v => !(v.phase === "clue" && v.turn === v.you && v.time_left == null),
@@ -196,6 +211,7 @@ startRoom({
     tick();
   },
 });
+if (!GAME) findWords().catch(e => { problem = e.message; render(); });
 </script>
 </body>
 </html>

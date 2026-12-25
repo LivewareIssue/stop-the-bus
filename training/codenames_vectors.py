@@ -3,16 +3,15 @@
     uv run python training/codenames_vectors.py
 
 Every word in GloVe (Stanford, public domain) has 300 numbers, and words used in the same places
-have similar ones. This keeps the commonest words, the words in `codenames_words.txt`, and the 100
-combinations of numbers that tell them apart best, each rounded to one byte. The result is
-`tracker/codenames_vectors.bin`: a line of words, then 100 bytes for each. The agent reads it with
-plain Python, so the site does not need numpy.
+have similar ones. This keeps the commonest words, and the 120 combinations of numbers that tell
+them apart best, each rounded to one of 15 steps. The result is `tracker/codenames_vectors.bin`: a
+line of words, then 60 bytes for each, with two numbers to a byte. The agent reads it with plain
+Python, so the site does not need numpy.
 
 Only the start of the download is read, because its words are in order of how common they are.
 """
 
 import argparse
-import json
 import struct
 import sys
 import urllib.request
@@ -30,9 +29,8 @@ import codenames  # noqa: E402
 SOURCE: str = "https://huggingface.co/stanfordnlp/glove/resolve/main/glove.6B.zip"
 MEMBER: str = "glove.6B.300d.txt"
 WIDTH: int = 300
-# Where each number is rounded to a whole one from -127 to 127. Hardly any are far enough out to
-# be cut short
-SCALE: float = 300.0
+# Each number is rounded to a step from -7 to 7. Hardly any are far enough out to be cut short
+STEP: float = 0.04
 # These say how common a word is more than what it means
 COMMON_DIRECTIONS: int = 2
 # Words that nobody should see an agent react to, matched at the start
@@ -112,26 +110,25 @@ def keep(word: str) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--read", type=int, default=60_000, help="how many words to look through")
-    parser.add_argument("--common", type=int, default=30_000, help="how many of them to keep")
-    parser.add_argument("--size", type=int, default=100, help="how many numbers for each word")
+    parser.add_argument("--read", type=int, default=100_000, help="how many words to look through")
+    parser.add_argument("--size", type=int, default=120, help="how many numbers for each word")
     options = parser.parse_args()
 
     words, rows = commonest(options.read)
-    place: dict[str, int] = {word: index for index, word in enumerate(words)}
-    needed: set[str] = {word.lower() for pack in codenames.WORDS.values() for word in pack}
-    missing: list[str] = sorted(needed - place.keys())
+    kept: list[int] = [index for index, word in enumerate(words) if keep(word)]
+    names: list[str] = [words[index] for index in kept]
+    needed: set[str] = set(" ".join(codenames.ORIGINAL["words"]).lower().split())
+    missing: list[str] = sorted((needed | set(codenames.AGENT_CLUES)) - set(names))
     if missing:
         raise SystemExit(f"Not in the table: {' '.join(missing)}")
 
-    wanted: list[str] = [w for i, w in enumerate(words) if keep(w) and i < options.common]
-    wanted += sorted(needed - set(wanted))
-    small = boil_down(rows[[place[word] for word in wanted]], options.size)
-    numbers = np.clip(np.rint(small * SCALE), -127, 127).astype(np.int8)
+    small = boil_down(rows[kept], options.size)
+    steps = (np.clip(np.rint(small / STEP), -7, 7) + 8).astype(np.uint8)
+    numbers = steps[:, 0::2] << 4 | steps[:, 1::2]
 
     output: Path = ROOT / "tracker" / "codenames_vectors.bin"
-    output.write_bytes(json.dumps(" ".join(wanted)).encode() + b"\n" + numbers.tobytes())
-    print(f"{len(wanted)} words, {output.stat().st_size / 1e6:.1f} MB")
+    output.write_bytes(" ".join(names).encode() + b"\n" + numbers.tobytes())
+    print(f"{len(names)} words, {output.stat().st_size / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":

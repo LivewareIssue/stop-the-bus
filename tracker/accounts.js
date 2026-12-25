@@ -151,5 +151,6 @@ return {
   current, isAnonymous, use, playAnonymously: () => remember(ANONYMOUS), logOut, keep, refresh,
   everyone, person, create, rename: name => change("rename", { name }), setLook: look => change("look", { look: Avatar.clean(look) }), repay: amount => change("repay", { amount }),
   phoneGames, forgetGame, askAfter, currentGame, gamePage, day, dayName, page, wayBack,
+  wordSets: (op, details) => post("api/words", { op, ...details }),
 };
 })();

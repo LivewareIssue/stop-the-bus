@@ -14,12 +14,14 @@ The rules this plays by:
   other team when it runs out.
 - Playing again passes the job of giving clues to the next in each team.
 
-People choose their team in the waiting room, and whether to give its clues. Agents fill whatever
-is left, so that both teams have a clue-giver and somebody to guess. An agent leaves the guessing to
-the people on its team, if there are any.
+People choose their team in the waiting room, and whether to give its clues. Both teams need a
+clue-giver and somebody to guess. Agents fill whatever is left, but only if the game is played with
+the original words, because they may not know any others. An agent leaves the guessing to the people
+on its team, if there are any.
 
-The words are in `codenames_words.txt`. What the agents know about them is in
-`codenames_vectors.bin`, which `training/codenames_vectors.py` makes.
+The original words are in `codenames_words.json`, and `word_sets.py` looks after any that people
+import. Agents choose their clues from `codenames_clues.txt`. What they know about words is
+in `codenames_vectors.bin`, which `training/codenames_vectors.py` makes.
 """
 
 import functools
@@ -54,19 +56,9 @@ MAX_STEPS_PER_REQUEST: int = 2000
 HERE: Path = Path(__file__).parent
 
 
-def read_words() -> dict[str, list[str]]:
-    """The packs of words to play with, and `clues`: more words that agents may use as clues."""
-    packs: dict[str, list[str]] = {}
-    for line in (HERE / "codenames_words.txt").read_text(encoding="utf-8").splitlines():
-        if line.startswith("# "):
-            packs[line[2:]] = words = []
-        else:
-            words += line.split()
-    return packs
-
-
-WORDS: dict[str, list[str]] = read_words()
-PACKS: tuple[str, ...] = tuple(name for name in WORDS if name != "clues")
+# The set of words that comes with the game, in the same form as the ones people import
+ORIGINAL: Doc = json.loads((HERE / "codenames_words.json").read_text(encoding="utf-8"))
+AGENT_CLUES: list[str] = (HERE / "codenames_clues.txt").read_text(encoding="utf-8").split()
 
 
 def other(team: str) -> str:
@@ -77,19 +69,17 @@ def other(team: str) -> str:
 
 
 def new_game(settings: Doc) -> Doc:
-    """A new waiting room for a game of Codenames."""
-    pack: object = settings.get("pack", PACKS[0])
-    if pack not in PACKS:
-        raise GameError("Unknown words")
+    """A new waiting room for a game of Codenames. The handler finds the `words` to play with, and
+    says whether `agents` can."""
     limit: object = settings.get("limit", 0)
     if isinstance(limit, bool) or limit not in TIME_LIMITS:
         raise GameError("Unknown time limit")
-    # Agents take the places people leave, so there is no number of them to choose
+    # Agents take the places that people leave, so nobody chooses how many there are
     doc: Doc = rooms.new_room(KIND, settings.get("name"), 0, MAX_PLAYERS)
     return doc | {
-        "pack": pack,
         "limit": limit,
-        "used": [],
+        "agents": settings.get("agents", True),
+        **shuffled(settings.get("words", ORIGINAL["words"])),
         "words": [],
         "key": [],
         "turned": [],
@@ -100,8 +90,16 @@ def new_game(settings: Doc) -> Doc:
     }
 
 
+def shuffled(words: list[str]) -> Doc:
+    """The words to play with in the order they will be dealt, and how many have been."""
+    return {"pool": random.sample(words, len(words)), "dealt": 0}
+
+
 def upgrade(doc: Doc) -> None:
-    """Nothing about a saved game has changed yet."""
+    """Games saved when there were several packs of words carry on with the original ones."""
+    if "pool" not in doc:
+        doc.update(shuffled(ORIGINAL["words"]), agents=True)
+        del doc["pack"], doc["used"]
 
 
 def teams_of(doc: Doc) -> list[str]:
@@ -118,7 +116,8 @@ def teams_of(doc: Doc) -> list[str]:
 
 
 def places(doc: Doc) -> list[Doc]:
-    """Every place in both teams, clue-givers first, and who has it. None is an agent."""
+    """Every place in both teams, clue-givers first, and who has it. None is an agent, or nobody
+    yet if agents can't play."""
     teams: list[str] = teams_of(doc)
     found: list[Doc] = []
     for team in TEAMS:
@@ -152,9 +151,12 @@ def start(doc: Doc, person: int) -> None:
         return
     if person != HOST:
         raise GameError("Only the host can start the game")
+    everyone: list[Doc] = places(doc)
+    if not doc["agents"] and any(place["person"] is None for place in everyone):
+        raise GameError("Each team needs a clue-giver and somebody to guess")
     agents: int = 0
     doc["seats"] = []
-    for place in places(doc):
+    for place in everyone:
         seat: Doc = {"team": place["team"], "clues": place["clues"]}
         if place["person"] is None:
             seat |= {"name": f"Agent {chr(ord('A') + agents)}", "kind": "bot"}
@@ -168,12 +170,11 @@ def start(doc: Doc, person: int) -> None:
 
 
 def begin_game(doc: Doc) -> None:
-    pack: list[str] = WORDS[doc["pack"]]
-    fresh: list[str] = [word for word in pack if word not in doc["used"]]
-    if len(fresh) < BOARD_SIZE:
-        doc["used"], fresh = [], pack
-    doc["words"] = random.sample(fresh, BOARD_SIZE)
-    doc["used"] += doc["words"]
+    # No word comes back until there are too few left
+    if doc["dealt"] + BOARD_SIZE > len(doc["pool"]):
+        doc.update(shuffled(doc["pool"]))
+    doc["words"] = doc["pool"][doc["dealt"] : doc["dealt"] + BOARD_SIZE]
+    doc["dealt"] += BOARD_SIZE
 
     first: str = random.choice(TEAMS)
     key: list[str] = [first] * FIRST_TEAM_WORDS + [other(first)] * SECOND_TEAM_WORDS + [ASSASSIN]
@@ -230,10 +231,14 @@ def root(word: str) -> str:
     return word[:-1] if len(word) > 3 and word[-1] == word[-2] else word
 
 
-def too_close(clue: str, word: str) -> bool:
-    """Whether a clue is a form of a word on the board, or one is part of the other."""
-    first, second = sorted((clue.lower(), word.lower()), key=len)
-    return root(first) == root(second) or (len(first) >= 4 and first in second)
+def too_close(clue: str, card: str) -> bool:
+    """Whether a clue is a form of a word on the board, or one is part of the other. Some cards
+    have more than one word on them."""
+    for word in card.lower().split():
+        first, second = sorted((clue.lower(), word), key=len)
+        if root(first) == root(second) or (len(first) >= 4 and first in second):
+            return True
+    return False
 
 
 def give_clue(doc: Doc, word: str, number: int) -> None:
@@ -266,10 +271,10 @@ def finish(doc: Doc, winner: str) -> None:
 
 @functools.cache
 def meanings() -> tuple[dict[str, int], bytes]:
-    """The words the agents know, and what they mean: a row of numbers for each. Words that are
-    used in the same places have similar numbers."""
+    """The words the agents know, and what they mean: a row of numbers for each, two to a byte.
+    Words that are used in the same places have similar numbers."""
     names, _, numbers = (HERE / "codenames_vectors.bin").read_bytes().partition(b"\n")
-    return {word: index for index, word in enumerate(json.loads(names).split())}, numbers
+    return {word: index for index, word in enumerate(names.decode().split())}, numbers
 
 
 def known(word: str) -> str | None:
@@ -281,21 +286,23 @@ def known(word: str) -> str | None:
 
 
 @functools.lru_cache(maxsize=4096)
-def meaning(word: str) -> list[int]:
-    """A word's numbers. It has to be one the agents know."""
+def meaning(card: str) -> list[float]:
+    """The numbers for what is on a card, which has to be something the agents know. A card with
+    more than one word is about all of them."""
     words, numbers = meanings()
     size: int = len(numbers) // len(words)
-    start: int = words[known(word) or word] * size
-    return memoryview(numbers)[start : start + size].cast("b").tolist()
-
-
-# Each number was multiplied by 300 to round it to a whole one
-SCALE: float = 300.0 * 300.0
+    places: list[int] = [words[known(part) or part] for part in card.split()]
+    # Each number is a hexadecimal digit, with 8 for nothing
+    rows = (numbers[place * size : (place + 1) * size].hex() for place in places)
+    digits = zip(*rows, strict=True)
+    added: list[int] = [sum(int(digit, 16) - 8 for digit in same) for same in digits]
+    length: float = math.hypot(*added)
+    return [number / length for number in added]
 
 
 def likeness(first: str, second: str) -> float:
     """How closely two words are related: 1 for the same word, and about 0 for no connection."""
-    return math.sumprod(meaning(first), meaning(second)) / SCALE
+    return math.sumprod(meaning(first), meaning(second))
 
 
 # How much closer to the clue an agent wants its own words than each of the others
@@ -303,7 +310,7 @@ MARGINS: dict[str, float] = {NEUTRAL: 0.0, "theirs": 0.03, ASSASSIN: 0.18}
 # How far apart two words have to be before it is fairly sure which one a person would choose
 UNSURE: float = 0.05
 # How alike a clue and a word are when only half of people would see the connection
-SEEN_BY_HALF: float = 0.36
+SEEN_BY_HALF: float = 0.28
 MOST_WORDS: int = 4
 # How sure an agent wants to be of a word before it counts it in the clue
 SURE_ENOUGH: float = 0.5
@@ -318,21 +325,23 @@ def agent_clue(words: list[str], colours: list[str], team: str, given: list[str]
     """The clue an agent would give, from the words still face up and whose they are. It looks for
     a word that is closer to several of its own team's words than to any of the others."""
     mine = [meaning(word) for word, colour in zip(words, colours, strict=True) if colour == team]
-    rest: list[tuple[list[int], float]] = [
-        (meaning(word), MARGINS.get(colour, MARGINS["theirs"]) * SCALE)
+    rest: list[tuple[list[float], float]] = [
+        (meaning(word), MARGINS.get(colour, MARGINS["theirs"]))
         for word, colour in zip(words, colours, strict=True)
         if colour != team
     ]
     best: tuple[float, str, int] = (-1.0, "", 1)
-    for clue in sorted({word.lower() for pack in WORDS.values() for word in pack} - set(given)):
-        numbers: list[int] = meaning(clue)
+    for clue in AGENT_CLUES:
+        if clue in given:
+            continue
+        numbers: list[float] = meaning(clue)
         close = sorted((math.sumprod(numbers, word) for word in mine), reverse=True)
-        if likely(close[0] / SCALE - SEEN_BY_HALF) <= best[0] / MOST_WORDS:
+        if likely(close[0] - SEEN_BY_HALF) <= best[0] / MOST_WORDS:
             continue  # Even if all went well it couldn't beat the best so far
         danger = max((math.sumprod(numbers, word) + margin for word, margin in rest), default=0.0)
         value, chance, number = 0.0, 1.0, 0
         for word in close[:MOST_WORDS]:
-            sure: float = likely(word / SCALE - SEEN_BY_HALF) * likely((word - danger) / SCALE)
+            sure: float = likely(word - SEEN_BY_HALF) * likely(word - danger)
             if number and sure < SURE_ENOUGH:
                 break
             chance *= sure
@@ -345,7 +354,7 @@ def agent_clue(words: list[str], colours: list[str], team: str, given: list[str]
 
 # Two agents know exactly the same things about words, so without a little misjudgement they would
 # never misunderstand each other
-MISJUDGEMENT: float = 0.08
+MISJUDGEMENT: float = 0.09
 # How closely a word must fit an earlier clue to use the extra guess on it
 WORTH_ANOTHER: float = 0.4
 
@@ -427,6 +436,8 @@ def run(doc: Doc) -> None:
 
 def record_decision(doc: Doc, seat: int, choice: object) -> None:
     """Keep what a person chose beside what the agent would have done, for calibration."""
+    if not doc["agents"]:
+        return
     if doc["decisions"] + len(doc["record"]) >= MAX_RECORDED_DECISIONS:
         return
     clues: bool = doc["phase"] == CLUE
@@ -529,9 +540,14 @@ def play_again(doc: Doc, games_played: object) -> None:
 def view(doc: Doc, person: int) -> Doc:
     if doc["phase"] == "lobby":
         everyone: list[Doc] = places(doc)
-        agents: int = sum(place["person"] is None for place in everyone)
+        empty: int = sum(place["person"] is None for place in everyone)
         room: Doc = rooms.lobby_view(doc, person, MIN_PLAYERS, MAX_PLAYERS)
-        return room | {"places": everyone, "bots": agents, "pack": doc["pack"]}
+        return room | {
+            "places": everyone,
+            "agents": doc["agents"],
+            "bots": empty if doc["agents"] else 0,
+            "ready": doc["agents"] or not empty,
+        }
 
     seat: int = doc["people"][person]["seat"]
     playing: bool = doc["phase"] in (CLUE, GUESS)

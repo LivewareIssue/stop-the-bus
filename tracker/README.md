@@ -36,7 +36,7 @@ are shared (`rooms.py`, `store.py`, `room.js`).
 ## How it works
 
 - `handler.py` is an AWS Lambda handler. It serves the pages, the files they share
-  (`site.css` and the scripts), and three endpoints.
+  (`site.css` and the scripts), and four endpoints.
 - `POST api/advise` serves the tracker: it calls `SimpleAgent` directly and keeps no state.
 - `tracker.html` keeps the whole game in the browser (`localStorage`) as a list of events, so
   **Undo** just removes the last one. **Options > Copy the game log** exports it as JSON,
@@ -48,10 +48,10 @@ are shared (`rooms.py`, `store.py`, `room.js`).
   simulation engine; `trumps.py`, `sevens.py` and `blob.py` each hold the rules of their game
   and a simple agent for its agent seats. Blob plays its tricks with the code in `trumps.py`.
   Its agents also use `blob_net.json`, which comes from `training/blob_train.py`.
-  `codenames.py` reads its words from `codenames_words.txt`. Its agents know which words are
-  related from `codenames_vectors.bin`, which `training/codenames_vectors.py` makes out of
-  [GloVe](https://nlp.stanford.edu/projects/glove/) (public domain). Words added to the list have
-  to be added to that file too, by running the script again.
+  Codenames (`codenames.py`) comes with one set of words, `codenames_words.json`. Its agents only
+  play with those. They choose clues from `codenames_clues.txt`, and know which words are related
+  from `codenames_vectors.bin`, which `training/codenames_vectors.py` makes out of
+  [GloVe](https://nlp.stanford.edu/projects/glove/) (public domain).
   An agent takes 1.5 seconds over its turn (`AGENT_TURN_SECONDS` in `rooms.py`) so people can
   follow the play. Nothing waits on the server: a game notes when its next agent is due, and
   the first page to ask after that moves it on. If nobody has the game open, it waits.
@@ -62,6 +62,13 @@ are shared (`rooms.py`, `store.py`, `room.js`).
 - A game can be played for pretend money, at prices the host can change in steps of 5p. The games
   know nothing about it: after each request `money.py` works out from the game's document what
   every seat has paid into the pot, and who gets it at the end.
+- `POST api/words` imports more sets of words for Codenames (`word_sets.py`), from the page
+  `word-sets/`. They are kept in the database, so the hosted site can't have any yet. A set is JSON
+  in this form, with at least 25 words, or a list of several:
+
+  ```json
+  {"name": "Christmas", "words": ["Holly", "Sleigh", "Snow"]}
+  ```
 - `POST api/account` serves people's accounts (`accounts.py`). They are kept as a history, which
   is only ever added to; balances, loans and results are all worked out from it. A move is saved
   together with what it costs, so neither can happen without the other. While a game of Blob is
