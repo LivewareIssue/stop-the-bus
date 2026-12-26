@@ -46,7 +46,7 @@ MAX_STEPS_PER_REQUEST: int = 2000
 
 def new_game(settings: Doc) -> Doc:
     """A new waiting room for a game of German whist."""
-    count: object = settings.get("count", HAND_SIZE)
+    count: object = settings.get("count", ALL_TRICKS)
     if not isinstance(count, int) or count not in COUNTS:
         raise GameError("Either the last 13 tricks count, or all 26")
     level: object = settings.get("level", USUAL_LEVEL)
@@ -67,6 +67,8 @@ def new_game(settings: Doc) -> Doc:
         "last_trick": None,
         # The card each player has just taken from the pile, until they play again
         "drawn": [],
+        # The same card, but until they take another
+        "picked_up": [None, None],
         "tricks_played": 0,
         # Tricks won, of those that count
         "tricks": [],
@@ -79,6 +81,7 @@ def new_game(settings: Doc) -> Doc:
 def upgrade(doc: Doc) -> None:
     """Games saved when every agent was the best one carry on that way."""
     doc.setdefault("level", BEST_LEVEL)
+    doc.setdefault("picked_up", list(doc["drawn"]) or [None, None])
 
 
 def start(doc: Doc, person: int) -> None:
@@ -101,6 +104,7 @@ def begin_game(doc: Doc) -> None:
     doc["trick"] = []
     doc["last_trick"] = None
     doc["drawn"] = [None, None]
+    doc["picked_up"] = [None, None]
     doc["tricks_played"] = 0
     doc["tricks"] = [0, 0]
     doc["history"] = []
@@ -136,7 +140,7 @@ def finish_trick(doc: Doc) -> None:
 
     if doc["pile"]:
         for seat in (winner, 1 - winner):
-            doc["drawn"][seat] = doc["pile"].pop()
+            doc["drawn"][seat] = doc["picked_up"][seat] = doc["pile"].pop()
             doc["hands"][seat] = sort_hand([*doc["hands"][seat], doc["drawn"][seat]])
     doc["turn"] = winner
     if not doc["hands"][winner]:
@@ -264,18 +268,6 @@ def missed_trick(doc: Doc, seat: int) -> Doc | None:
     return None
 
 
-def last_won(doc: Doc, seat: int) -> str | None:
-    """The face-up card this player took the last time they won one. It stays in sight for the
-    first trick after the pile has gone, because they may have won the last of them."""
-    if doc["tricks_played"] > HAND_SIZE:
-        return None
-    for leader, led, reply, prize in reversed(doc["history"]):
-        plays: list[Doc] = [{"seat": leader, "card": led}, {"seat": 1 - leader, "card": reply}]
-        if winning_play(plays, doc["trumps"])["seat"] == seat:
-            return prize
-    return None
-
-
 def view(doc: Doc, person: int) -> Doc:
     if doc["phase"] == "lobby":
         return rooms.lobby_view(doc, person, MIN_PLAYERS, MAX_PLAYERS)
@@ -314,7 +306,8 @@ def view(doc: Doc, person: int) -> Doc:
         "missed": missed_trick(doc, seat),
         "hand": list(doc["hands"][seat]),
         "drawn": doc["drawn"][seat],
-        "last_won": last_won(doc, seat),
+        # The last ones stay in sight for the first trick after the pile has gone
+        "picked_up": doc["picked_up"][seat] if doc["tricks_played"] <= HAND_SIZE else None,
         "legal": legal_cards(doc, seat) if my_turn else [],
         "winners": doc["winners"],
     }

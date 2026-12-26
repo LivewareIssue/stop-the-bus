@@ -42,7 +42,7 @@ function renderTop(main) {
   row.append(face(seat), who, right); block.append(row); main.append(block);
 }
 
-// The pile, the trick, and the last card you won from the pile. A finished trick stays until somebody leads to the next one
+// The pile, the trick, and the last card you picked up. A finished trick stays until somebody leads to the next one
 function renderTable(main, plays, winner) {
   const table = el("section", "block whist-table");
   if (view.up) {
@@ -56,8 +56,9 @@ function renderTable(main, plays, winner) {
   if (!plays.length) trick.append(el("p", "note", nameOf(view.turn) + (view.turn === view.you ? " lead." : " leads.")));
   else if (winner !== null) trick.append(el("p", "note", nameOf(winner) + " won it."));
   table.append(trick);
-  if (view.last_won) {
-    const won = el("div", "whist-won"); won.append(el("span", "label", "Last won"), cardEl(view.last_won)); table.append(won);
+  if (view.up || view.picked_up) {
+    const mine = el("div", "whist-picked"); table.append(mine);
+    mine.append(el("span", "label", "Picked up"), view.picked_up ? cardEl(view.picked_up) : el("div", "card none"));
   }
   main.append(table);
 }
@@ -87,7 +88,7 @@ startRoom({
   kind: "whist",
   name: "German whist",
   settings: [
-    { id: "count", label: "Tricks that count", value: 13, options: [["Last\u00a013", 13], ["All\u00a026", 26]] },
+    { id: "count", label: "Tricks that count", value: 26, options: [["Last\u00a013", 13], ["All\u00a026", 26]] },
     // What the agent remembers at each level. whist_agent.py has the same list
     { id: "level", label: "Difficulty", forAgents: true, value: 3, levels: [
       "Remembers the last turn only",

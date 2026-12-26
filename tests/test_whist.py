@@ -114,7 +114,7 @@ def test_a_whole_game_against_the_agent(fresh_store: SqliteStore, level: int) ->
         choices += len(view["legal"]) > 1
         action = {"type": "play", "card": rng.choice(view["legal"])}
         view = ok(who | {"op": "act", "version": view["version"], "action": action})["view"]
-    assert sum(seat["tricks"] for seat in view["seats"]) == 13
+    assert sum(seat["tricks"] for seat in view["seats"]) == 26, "they all count unless asked"
     assert view["hand"] == [] and view["pile"] == 0
 
     decisions = fresh_store.decisions(made["game"])
@@ -260,8 +260,8 @@ def test_a_view_only_has_the_cards_in_sight() -> None:
                     assert view["turn"] == person and last["winner"] == 1 - person
                     assert last["plays"][0]["seat"] == person and len(doc["trick"]) == 1
                     in_sight |= {p["card"] for p in last["plays"]}
-                # The last card they won from the pile stays in their own sight
-                in_sight |= {view["last_won"]} - {None}
+                # The last card they picked up stays in their own sight, even once it is played
+                in_sight |= {view["picked_up"]} - {None}
                 assert set(CARD.findall(json.dumps(view))) == in_sight
                 assert view["drawn"] is None or view["drawn"] in doc["hands"][person]
                 assert view["trick"] == table
@@ -270,20 +270,21 @@ def test_a_view_only_has_the_cards_in_sight() -> None:
     assert missed > 20
 
 
-def test_the_last_card_each_player_won() -> None:
+def test_the_last_card_each_player_picked_up() -> None:
     rng = random.Random(9)
     for _ in range(20):
         doc = people_only()
-        won: list[str | None] = [None, None]
+        got: list[str | None] = [None, None]
         while doc["phase"] == "play":
             for person in (0, 1):
                 early = doc["tricks_played"] <= 13
-                assert whist.view(doc, person)["last_won"] == (won[person] if early else None)
-            up, tricks = doc["pile"][-1:], doc["tricks_played"]
+                assert whist.view(doc, person)["picked_up"] == (got[person] if early else None)
+            top, tricks = doc["pile"][-2:], doc["tricks_played"]
             whist.play_card(doc, doc["turn"], rng.choice(trumps.legal_cards(doc, doc["turn"])))
-            if up and doc["tricks_played"] > tricks:
-                won[doc["last_trick"]["winner"]] = up[0]
-        assert all(whist.view(doc, person)["last_won"] is None for person in (0, 1))
+            if top and doc["tricks_played"] > tricks:
+                winner = doc["last_trick"]["winner"]
+                got[1 - winner], got[winner] = top  # The winner takes the one that is face up
+        assert all(whist.view(doc, person)["picked_up"] is None for person in (0, 1))
 
 
 def test_nobody_is_told_what_the_loser_drew() -> None:
@@ -465,9 +466,11 @@ def test_easier_agents_make_fewer_guesses(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_a_game_from_before_there_was_a_choice_remembers_everything() -> None:
     doc = people_only()
-    del doc["level"]
+    play_on(doc, random.Random(1), 1)
+    drawn = list(doc["drawn"])
+    del doc["level"], doc["picked_up"]
     whist.upgrade(doc)
-    assert doc["level"] == BEST
+    assert doc["level"] == BEST and doc["picked_up"] == drawn and None not in drawn
     chosen = whist.new_game({"level": 2})
     whist.upgrade(chosen)
     assert chosen["level"] == 2
