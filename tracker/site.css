@@ -203,10 +203,14 @@ footer .links { display: flex; gap: 14px; margin-left: auto; }
 
 /* --- German whist --- */
 .whist-top { grid-template-columns: 30px 1fr auto; padding: 0; }
-.whist-table { flex-direction: row; gap: 22px; }
-.whist-pile, .whist-trick { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.whist-table { flex-direction: row; gap: clamp(10px, 4vw, 22px); }
+.whist-pile, .whist-trick, .whist-won { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .whist-pile .card { --cw: 44px; box-shadow: 2px 2px 0 var(--card-edge), 4px 4px 0 var(--line); margin: 0 4px 4px 0; }
 /* Wide enough for seven cards to a row, so that 13 take two */
+.whist-trick { min-width: 0; }
+.whist-trick .played { flex-wrap: nowrap; }
+.whist-won { margin-left: auto; white-space: nowrap; }
+.whist-won .card { --cw: 44px; }
 .whist-hand { gap: 4px; }
 .whist-hand .card { --cw: clamp(32px, 10.3vw, 50px); }
 .whist-hand .card.new { outline-offset: -1px; }

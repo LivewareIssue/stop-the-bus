@@ -264,6 +264,18 @@ def missed_trick(doc: Doc, seat: int) -> Doc | None:
     return None
 
 
+def last_won(doc: Doc, seat: int) -> str | None:
+    """The face-up card this player took the last time they won one. It stays in sight for the
+    first trick after the pile has gone, because they may have won the last of them."""
+    if doc["tricks_played"] > HAND_SIZE:
+        return None
+    for leader, led, reply, prize in reversed(doc["history"]):
+        plays: list[Doc] = [{"seat": leader, "card": led}, {"seat": 1 - leader, "card": reply}]
+        if winning_play(plays, doc["trumps"])["seat"] == seat:
+            return prize
+    return None
+
+
 def view(doc: Doc, person: int) -> Doc:
     if doc["phase"] == "lobby":
         return rooms.lobby_view(doc, person, MIN_PLAYERS, MAX_PLAYERS)
@@ -302,6 +314,7 @@ def view(doc: Doc, person: int) -> Doc:
         "missed": missed_trick(doc, seat),
         "hand": list(doc["hands"][seat]),
         "drawn": doc["drawn"][seat],
+        "last_won": last_won(doc, seat),
         "legal": legal_cards(doc, seat) if my_turn else [],
         "winners": doc["winners"],
     }

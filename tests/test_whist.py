@@ -260,12 +260,30 @@ def test_a_view_only_has_the_cards_in_sight() -> None:
                     assert view["turn"] == person and last["winner"] == 1 - person
                     assert last["plays"][0]["seat"] == person and len(doc["trick"]) == 1
                     in_sight |= {p["card"] for p in last["plays"]}
+                # The last card they won from the pile stays in their own sight
+                in_sight |= {view["last_won"]} - {None}
                 assert set(CARD.findall(json.dumps(view))) == in_sight
                 assert view["drawn"] is None or view["drawn"] in doc["hands"][person]
                 assert view["trick"] == table
                 assert view["taken_by"] == (last["winner"] if last and not doc["trick"] else None)
             whist.play_card(doc, doc["turn"], rng.choice(trumps.legal_cards(doc, doc["turn"])))
     assert missed > 20
+
+
+def test_the_last_card_each_player_won() -> None:
+    rng = random.Random(9)
+    for _ in range(20):
+        doc = people_only()
+        won: list[str | None] = [None, None]
+        while doc["phase"] == "play":
+            for person in (0, 1):
+                early = doc["tricks_played"] <= 13
+                assert whist.view(doc, person)["last_won"] == (won[person] if early else None)
+            up, tricks = doc["pile"][-1:], doc["tricks_played"]
+            whist.play_card(doc, doc["turn"], rng.choice(trumps.legal_cards(doc, doc["turn"])))
+            if up and doc["tricks_played"] > tricks:
+                won[doc["last_trick"]["winner"]] = up[0]
+        assert all(whist.view(doc, person)["last_won"] is None for person in (0, 1))
 
 
 def test_nobody_is_told_what_the_loser_drew() -> None:

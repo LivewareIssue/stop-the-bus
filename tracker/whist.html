@@ -42,7 +42,7 @@ function renderTop(main) {
   row.append(face(seat), who, right); block.append(row); main.append(block);
 }
 
-// The pile, and the trick. A finished trick stays until somebody leads to the next one
+// The pile, the trick, and the last card you won from the pile. A finished trick stays until somebody leads to the next one
 function renderTable(main, plays, winner) {
   const table = el("section", "block whist-table");
   if (view.up) {
@@ -55,7 +55,11 @@ function renderTable(main, plays, winner) {
   if (plays.length) trick.append(playedCards(plays, winner ?? bestPlay(plays, view.trumps).seat));
   if (!plays.length) trick.append(el("p", "note", nameOf(view.turn) + (view.turn === view.you ? " lead." : " leads.")));
   else if (winner !== null) trick.append(el("p", "note", nameOf(winner) + " won it."));
-  table.append(trick); main.append(table);
+  table.append(trick);
+  if (view.last_won) {
+    const won = el("div", "whist-won"); won.append(el("span", "label", "Last won"), cardEl(view.last_won)); table.append(won);
+  }
+  main.append(table);
 }
 
 function renderHand(main, mine) {
