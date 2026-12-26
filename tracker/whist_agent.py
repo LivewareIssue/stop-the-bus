@@ -1,15 +1,18 @@
 """The agent that plays German whist.
 
-It is given what a person in its seat would know if they remembered every card that had been in
-sight (`Seen`), and nothing else. It never looks at the game itself.
+It is given every card that has been in sight for a person in its seat (`Seen`), and nothing else.
+It never looks at the game itself. How much of that it remembers, and how hard it thinks, is its
+difficulty (`LEVELS`).
 
 **The first 13 tricks** are about the cards in the pile. The agent deals itself some guesses at
 the cards it can't see, keeping to what the other player has shown. In each guess it tries every
 card it could play, plays quickly on to the end of the pile with both sides trying to get good
 cards cheaply, and judges the hands that leaves. It plays the card that wins most often.
 
-**The last 13 tricks** hold no secrets. Every card has been seen or is in the agent's hand, except
-for the ones the other player must be holding. So it works out the best play exactly.
+**The last 13 tricks** hold no secrets from an agent that remembers everything. Every card has been
+seen or is in its hand, except for the ones the other player must be holding, so it works out the
+best play exactly. An agent that has forgotten some cards does that for guesses at the other hand,
+and plays the card that wins most tricks on average.
 
 Inside this module a card is a number from 0 to 51: 13 for each suit, from the 2 up, with trumps
 first. A hand is a whole number with one bit for each card.
@@ -57,7 +60,7 @@ LONG_CARD: float = 0.30
 # How many of them the player who leads can expect with cards as good as the other player's
 LEADER_EXPECTS: float = 6.6
 
-# How many guesses to make at the cards the agent can't see, and when to stop making more
+# The most guesses to make at the cards the agent can't see, and when to stop making more
 GUESSES: int = 60
 SECONDS: float = 0.35
 # How far a judgement of the last 13 tricks can be out, in tricks. The higher this is, the more a
@@ -66,8 +69,40 @@ DOUBT: float = 2.0
 
 
 @dataclass(frozen=True)
+class Level:
+    """How good an agent is: what it remembers, and how hard it thinks. It always knows its own
+    hand and what is on the table."""
+
+    # How many of the latest tricks it remembers everything about
+    turns: int
+    # How many of the highest trumps it never forgets once it has seen them
+    trumps: int = 0
+    # The same for each of the other suits, so 1 is the aces
+    tops: int = 0
+    # How many guesses it makes at the cards it can't see. With only a few it often gets them wrong
+    guesses: int = GUESSES
+
+    def keeps(self, card: int) -> bool:
+        """Whether it remembers a card however long ago it was."""
+        return card % SUIT_SIZE >= SUIT_SIZE - (self.trumps if card < SUIT_SIZE else self.tops)
+
+
+EVERYTHING: Level = Level(turns=26)
+# From the easiest agent to beat to the hardest. `whist.html` tells people what each remembers.
+# Memory alone makes a small difference, so the first two also think less. Against a simple player
+# they win about 3, 4, 6, 6 and 7 games out of 10
+LEVELS: tuple[Level, ...] = (
+    Level(turns=1, guesses=1),
+    Level(turns=3, trumps=3, guesses=4),
+    Level(turns=5, trumps=5, tops=1),
+    Level(turns=11, trumps=8, tops=2),
+    EVERYTHING,
+)
+
+
+@dataclass(frozen=True)
 class Seen:
-    """What one player could know, if they remembered it all."""
+    """Everything that has been in sight for one player."""
 
     seat: int
     hand: list[str]
@@ -110,15 +145,17 @@ def each(cards: int) -> Iterator[int]:
 
 @dataclass
 class Table:
-    """The game from the agent's side, worked out from what it has seen."""
+    """The game from the agent's side, worked out from what it remembers."""
 
     mine: int = 0
     # Cards the other player took from the top of the pile and still has
     theirs: int = 0
-    # Cards that could be in the other player's hand or in the pile
+    # Cards that could be in the other player's hand or in the pile. Ones that have gone are here
+    # too if the agent has forgotten them
     unseen: int = 0
-    # How many of the unseen cards the other player holds
+    # How many of the unseen cards the other player holds, and how many are face down in the pile
     unknown: int = 0
+    face_down: int = 0
     # The most of those that can be from each suit. A player who couldn't follow a suit had none
     # of it then, so any they have now they drew since
     most: list[int] = field(default_factory=lambda: [HAND_SIZE] * 4)
@@ -128,23 +165,27 @@ class Table:
     won: int = 0
 
 
-def work_out(seen: Seen) -> Table:
+def work_out(seen: Seen, level: Level = EVERYTHING) -> Table:
     table = Table()
     table.mine = sum(1 << number_of(card, seen.trumps) for card in seen.hand)
     gone: int = 0
     for index, (leader, first, second, prize) in enumerate(seen.history):
+        recent: bool = index >= len(seen.history) - level.turns
         led, reply = number_of(first, seen.trumps), number_of(second, seen.trumps)
-        gone |= 1 << led | 1 << reply
+        for card in (led, reply):
+            if recent or level.keeps(card):
+                gone |= 1 << card
         winner: int = 1 - leader if takes(reply, led) else leader
         if winner == seen.seat and index >= 26 - seen.count:
-            table.won += 1
-        if leader == seen.seat and led // SUIT_SIZE != reply // SUIT_SIZE:
+            table.won += 1  # The score is on the screen, so nobody has to remember it
+        if recent and leader == seen.seat and led // SUIT_SIZE != reply // SUIT_SIZE:
             table.most[led // SUIT_SIZE] = 0
         if prize is not None:
+            card = number_of(prize, seen.trumps)
             if winner == seen.seat:
                 table.most = [most + 1 for most in table.most]  # They drew a card nobody saw
-            else:
-                table.theirs |= 1 << number_of(prize, seen.trumps)
+            elif recent or level.keeps(card):
+                table.theirs |= 1 << card
     table.theirs &= ~gone
     hidden: int = gone | table.mine | table.theirs
     if seen.up is not None:
@@ -158,6 +199,7 @@ def work_out(seen: Seen) -> Table:
         holds -= 1
     table.unseen = WHOLE_PACK & ~hidden
     table.unknown = holds - table.theirs.bit_count()
+    table.face_down = max(0, 25 - 2 * len(seen.history))
     return table
 
 
@@ -173,7 +215,7 @@ def guess(table: Table, unseen: list[int], rng: random.Random) -> tuple[int, lis
             hand |= 1 << card
         else:
             pile.append(card)
-    return hand, pile
+    return hand, pile[: table.face_down]  # Any others have gone, and the agent forgot them
 
 
 # --- playing quickly to the end of the pile ---
@@ -290,7 +332,9 @@ def distinct(options: list[int], table: Table) -> list[int]:
     return chosen
 
 
-def first_half(table: Table, options: list[int], count: int, rng: random.Random) -> int:
+def first_half(
+    table: Table, options: list[int], count: int, guesses: int, rng: random.Random
+) -> int:
     """The card to play while there is a pile. The agent is player 0."""
     assert table.up is not None
     options = distinct(options, table)
@@ -298,7 +342,7 @@ def first_half(table: Table, options: list[int], count: int, rng: random.Random)
     bonus: float = 0.5 if count > HAND_SIZE else 0.0
     scores: dict[int, float] = dict.fromkeys(options, 0.0)
     until: float = time.monotonic() + SECONDS
-    for number in range(GUESSES):
+    for number in range(guesses):
         if number and time.monotonic() > until:
             break
         theirs, pile = guess(table, unseen, rng)
@@ -501,11 +545,28 @@ def most_tricks(state: State, left: int, known: Known) -> int:
     return low
 
 
-def second_half(table: Table, options: list[int]) -> int:
+def second_half(table: Table, options: list[int], guesses: int, rng: random.Random) -> int:
     """The card that wins most tricks from here, once the pile has gone. Of cards that do equally
     well, it plays the one worth least."""
-    theirs: int = table.theirs | table.unseen
+    unseen: list[int] = list(each(table.unseen))
+    # An agent that remembers everything knows the other hand, so it has nothing to guess
+    if len(unseen) == table.unknown:
+        guesses = 1
+    scores: dict[int, int] = dict.fromkeys(options, 0)
     known: Known = {}
+    until: float = time.monotonic() + SECONDS
+    for number in range(guesses):
+        if number and time.monotonic() > until:
+            break
+        theirs, _ = guess(table, unseen, rng)
+        for card, tricks in tricks_from(table, options, theirs, known).items():
+            scores[card] += tricks
+    return max(options, key=lambda card: (scores[card], -WORTH[card], -card))
+
+
+def tricks_from(table: Table, options: list[int], theirs: int, known: Known) -> dict[int, int]:
+    """How many of the tricks left the agent wins after playing each card, if the other player
+    holds `theirs` and both sides play as well as they can."""
     left: int = table.mine.bit_count()
 
     def after_reply(reply: int, card: int, mine: int, theirs: int, i_lead: bool) -> int:
@@ -526,18 +587,19 @@ def second_half(table: Table, options: list[int]) -> int:
                 after_reply(reply, card, mine, theirs ^ 1 << reply, True)
                 for reply in each(following or theirs)
             )
-    return max(options, key=lambda card: (scores[card], -WORTH[card], -card))
+    return scores
 
 
 # --- choosing a card ---
 
 
-def choose(seen: Seen, legal: list[str]) -> str:
-    """The card the agent plays. What it has seen decides that, so the same cards always get the
+def choose(seen: Seen, legal: list[str], level: Level = EVERYTHING) -> str:
+    """The card the agent plays. What it remembers decides that, so the same cards always get the
     same answer."""
-    table: Table = work_out(seen)
+    table: Table = work_out(seen, level)
     options: dict[int, str] = {number_of(card, seen.trumps): card for card in legal}
+    guesses: int = min(level.guesses, GUESSES)
+    rng = random.Random(repr(table))
     if table.up is None:
-        return options[second_half(table, list(options))]
-    rng = random.Random(f"{sorted(seen.hand)} {seen.history} {seen.led} {seen.up}")
-    return options[first_half(table, list(options), seen.count, rng)]
+        return options[second_half(table, list(options), guesses, rng)]
+    return options[first_half(table, list(options), seen.count, guesses, rng)]

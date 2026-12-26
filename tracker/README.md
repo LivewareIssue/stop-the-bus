@@ -49,8 +49,9 @@ are shared (`rooms.py`, `store.py`, `room.js`).
   and a simple agent for its agent seats. Blob plays its tricks with the code in `trumps.py`.
   Its agents also use `blob_net.json`, which comes from `training/blob_train.py`.
   German whist (`whist.py`) uses that code too, and its agent is in `whist_agent.py`. The agent is
-  only given what a person in its seat could have seen. It tries its cards against guesses at the
-  rest while there is a pile, and works out the last 13 tricks exactly.
+  only given what a person in its seat could have seen, and its difficulty is how much of that it
+  remembers and how hard it thinks. It tries its cards against guesses at the rest while there is a
+  pile. With everything remembered it works out the last 13 tricks exactly.
   Codenames (`codenames.py`) comes with one set of words, `codenames_words.json`. Its agents only
   play with those. They choose clues from `codenames_clues.txt`, and know which words are related
   from `codenames_vectors.bin`, which `training/codenames_vectors.py` makes out of

@@ -3,6 +3,7 @@ import os
 import random
 import re
 import sys
+from dataclasses import replace
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ import whist_agent as agent  # noqa: E402
 from rooms import GameError  # noqa: E402
 from store import SqliteStore  # noqa: E402
 
+BEST: int = whist.BEST_LEVEL
 CARD: re.Pattern[str] = re.compile(r'"((?:10|[2-9JQKA])[SHDC])"')
 
 
@@ -53,7 +55,7 @@ def fresh_store(monkeypatch: pytest.MonkeyPatch) -> SqliteStore:
 
 def people_only(count: int = 13) -> dict[str, Any]:
     """A game between two people that has just been dealt."""
-    doc = whist.new_game({"name": "P0", "bots": 0, "count": count})
+    doc = whist.new_game({"name": "P0", "bots": 0, "count": count, "level": BEST})
     doc["people"].append({"name": "P1", "key": "k1"})
     whist.start(doc, rooms.HOST)
     return doc
@@ -91,6 +93,8 @@ def test_waiting_room_and_limits() -> None:
     assert call(new | {"bots": 2})[0] == 400
     for count in (0, 14, "13", None, 26.5):
         assert call(new | {"count": count})[0] == 400, count
+    for level in (0, 6, "3", None, 2.0, True):
+        assert call(new | {"level": level})[0] == 400, level
 
     full = ok(new | {"count": 26})
     assert full["view"]["bots"] == 1, "an agent unless they ask for a person"
@@ -98,9 +102,10 @@ def test_waiting_room_and_limits() -> None:
     assert "full" in call(join)[1]["error"]
 
 
-def test_a_whole_game_against_the_agent(fresh_store: SqliteStore) -> None:
+@pytest.mark.parametrize("level", [1, 3, 5])
+def test_a_whole_game_against_the_agent(fresh_store: SqliteStore, level: int) -> None:
     rng = random.Random(4)
-    made = ok({"op": "create", "kind": "whist", "name": "Ann", "bots": 1})
+    made = ok({"op": "create", "kind": "whist", "name": "Ann", "bots": 1, "level": level})
     who = {"game": made["game"], "key": made["key"]}
     view = ok(who | {"op": "start"})["view"]
     choices = 0
@@ -297,6 +302,16 @@ def bits(cards: list[int]) -> int:
     return sum(1 << card for card in cards)
 
 
+def bits_in_sight(doc: dict[str, Any]) -> int:
+    """The cards in the hand of whoever's turn it is, and the ones on the table."""
+    cards = [
+        *doc["hands"][doc["turn"]],
+        *(play["card"] for play in doc["trick"]),
+        *doc["pile"][-1:],
+    ]
+    return bits([agent.number_of(card, doc["trumps"]) for card in cards])
+
+
 def test_the_second_half_is_worked_out_exactly() -> None:
     rng = random.Random(2)
     for _ in range(300):
@@ -321,33 +336,135 @@ def test_in_the_second_half_the_agent_takes_every_trick_it_can() -> None:
         while doc["phase"] == "play":
             turn = doc["turn"]
             legal = trumps.legal_cards(doc, turn)
-            card = whist.agent_play(doc, turn) if turn == seat else rng.choice(legal)
+            card = whist.agent_play(doc, turn, BEST) if turn == seat else rng.choice(legal)
             whist.play_card(doc, turn, card)
         assert doc["tricks"][seat] - before >= expected
 
 
-def test_the_agent_works_out_only_what_it_could_have_seen() -> None:
+@pytest.mark.parametrize("level", agent.LEVELS)
+def test_the_agent_works_out_only_what_it_remembers(level: agent.Level) -> None:
     rng = random.Random(5)
-    for _ in range(40):
+    for _ in range(25):
         doc = people_only()
         while doc["phase"] == "play":
             seat = doc["turn"]
-            table = agent.work_out(whist.seen_by(doc, seat))
+            table = agent.work_out(whist.seen_by(doc, seat), level)
 
             def number(card: str, suit: str = doc["trumps"]) -> int:
                 return agent.number_of(card, suit)
 
             theirs = bits([number(card) for card in doc["hands"][1 - seat]])
             pile = bits([number(card) for card in doc["pile"][:-1]])
+            # What it has seen but can't remember: whatever isn't recent, a top trump or an ace
+            old = doc["history"][: max(0, len(doc["history"]) - level.turns)]
+            lost = [number(card) for trick in old for card in trick[1:] if card]
+            lost = [n for n in lost if n % 13 < 13 - (level.tops if n > 12 else level.trumps)]
+            recent = [number(card) for trick in doc["history"][len(old) :] for card in trick[1:3]]
+            forgotten = bits(list(set(lost) - set(recent)))
+            gone = forgotten & ~(theirs | pile | bits_in_sight(doc))
             assert table.mine == bits([number(card) for card in doc["hands"][seat]])
             assert table.theirs & ~theirs == 0, "the cards it saw them take, which they still hold"
-            assert table.unseen == (theirs | pile) & ~table.theirs
+            assert table.unseen == (theirs | pile | gone) & ~table.theirs
             assert table.unknown == (theirs & ~table.theirs).bit_count()
+            assert table.face_down == pile.bit_count()
             for index, suit in enumerate(agent.SUIT_BITS):
                 assert (theirs & ~table.theirs & suit).bit_count() <= table.most[index]
-            if not doc["pile"]:
+            if not doc["pile"] and level == agent.EVERYTHING:
                 assert table.theirs | table.unseen == theirs, "nothing is left to guess"
+            if doc["pile"] and table.unseen:
+                hand, face_down = agent.guess(table, list(agent.each(table.unseen)), rng)
+                assert hand.bit_count() == theirs.bit_count()
+                assert len(face_down) == pile.bit_count()
             whist.play_card(doc, seat, rng.choice(trumps.legal_cards(doc, seat)))
+
+
+def after_eight_turns() -> dict[str, Any]:
+    """The agent is player 1, with the lead, and spades are trumps."""
+    history = [
+        [0, "AH", "2H", "KS"],  # They took the king of trumps, and still hold it
+        [0, "KD", "3D", "4C"],  # They took the 4 of clubs, and still hold it
+        [0, "4D", "QD", "6D"],
+        [1, "5H", "9C", "10D"],  # They had no hearts
+        [1, "3S", "QS", "7D"],  # They took the 7 of diamonds, and still hold it
+        [0, "7H", "8H", "9D"],
+        [1, "6C", "7C", "JC"],  # They took the jack of clubs, and still hold it
+        [0, "8C", "10C", "QH"],
+    ]
+    mine, theirs = ["6D", "10D", "9D", "QH"], ["KS", "4C", "7D", "JC"]
+    seen = {card for trick in history for card in trick[1:]}
+    rest = [card for card in trumps.full_pack() if card not in seen]
+    random.Random(2).shuffle(rest)
+    doc = position([[*theirs, *rest[:9]], [*mine, *rest[9:18]]], rest[18:], turn=1)
+    assert len(doc["pile"]) == 10
+    return doc | {"history": history}
+
+
+def test_what_each_memory_keeps() -> None:
+    doc = after_eight_turns()
+
+    def remembers(level: int) -> tuple[set[str], int]:
+        """The cards that have been in sight which the agent can't place now, and the most hearts
+        it thinks the other player could have drawn."""
+        table = agent.work_out(whist.seen_by(doc, 1), agent.LEVELS[level - 1])
+        seen = {card for trick in doc["history"] for card in trick[1:]}
+        lost = {card for card in seen if table.unseen >> agent.number_of(card, "S") & 1}
+        return lost, table.most[agent.number_of("2H", "S") // 13]
+
+    first_three = {"2H", "KD", "3D", "4C", "4D", "QD"}
+    next_two = {"5H", "9C", "3S", "7D"}
+    lost, hearts = remembers(1)
+    assert lost == first_three | next_two | {"AH", "KS", "QS", "7H", "8H", "6C", "7C", "JC"}
+    lost, hearts = remembers(2)
+    assert lost == first_three | next_two | {"AH"} and hearts >= 13, "3 turns, top 3 trumps"
+    lost, hearts = remembers(3)
+    assert lost == first_three and hearts == 3, "5 turns, top 5 trumps and all the aces"
+    assert remembers(4) == remembers(5) == (set(), 3), "that was all within 11 turns"
+
+
+def test_forgotten_cards_make_no_difference_to_what_it_plays() -> None:
+    doc = after_eight_turns()
+    legal = trumps.legal_cards(doc, 1)
+    seen = whist.seen_by(doc, 1)
+    middle = agent.LEVELS[2]
+    # Swap two cards that went eight and seven turns ago: it can't tell
+    swapped = [(0, "AH", "3D", "KS"), (0, "KD", "2H", "4C"), *seen.history[2:]]
+    other = replace(seen, history=swapped)
+    assert agent.work_out(other, middle) == agent.work_out(seen, middle)
+    assert agent.choose(other, legal, middle) == agent.choose(seen, legal, middle)
+
+
+def test_easier_agents_make_fewer_guesses(monkeypatch: pytest.MonkeyPatch) -> None:
+    real, made = agent.guess, []
+    monkeypatch.setattr(agent, "guess", lambda *asked: made.append(1) or real(*asked))
+    monkeypatch.setattr(agent, "GUESSES", 60)
+    counts = []
+    for level in range(1, BEST + 1):
+        made.clear()
+        whist.agent_play(after_eight_turns(), 1, level)
+        counts.append(len(made))
+    assert counts == [1, 4, 60, 60, 60]
+
+
+def test_a_game_from_before_there_was_a_choice_remembers_everything() -> None:
+    doc = people_only()
+    del doc["level"]
+    whist.upgrade(doc)
+    assert doc["level"] == BEST
+    chosen = whist.new_game({"level": 2})
+    whist.upgrade(chosen)
+    assert chosen["level"] == 2
+
+
+def test_the_page_says_what_each_agent_remembers() -> None:
+    page = (Path(whist.__file__).parent / "whist.html").read_text(encoding="utf-8")
+    levels = re.findall(r'"Remembers (.*?)"', page)
+    tops = {0: "", 1: ", all aces", 2: ", all aces and kings"}
+    expected = [
+        "the last turn only",
+        *(f"{m.turns} turns, top {m.trumps} trumps{tops[m.tops]}" for m in agent.LEVELS[1:-1]),
+        "everything",
+    ]
+    assert levels == expected and agent.LEVELS[0].turns == 1
 
 
 def test_the_agent_cannot_tell_hidden_cards_apart() -> None:
@@ -357,8 +474,8 @@ def test_the_agent_cannot_tell_hidden_cards_apart() -> None:
     for _ in range(25):
         doc = people_only(rng.choice(whist.COUNTS))
         play_on(doc, rng, rng.randrange(13))
-        seat = doc["turn"]
-        chosen = whist.agent_play(doc, seat)
+        seat, level = doc["turn"], rng.randint(1, BEST)
+        chosen = whist.agent_play(doc, seat, level)
         seen = {trick[3] for trick in doc["history"]}
         other, pile = doc["hands"][1 - seat], doc["pile"]
         for place, card in enumerate(other):
@@ -367,7 +484,7 @@ def test_the_agent_cannot_tell_hidden_cards_apart() -> None:
                 other[place], pile[there] = pile[there], other[place]
                 swapped += 1
         rng.shuffle(other)
-        assert whist.agent_play(doc, seat) == chosen
+        assert whist.agent_play(doc, seat, level) == chosen
     assert swapped > 100
 
 
@@ -383,7 +500,7 @@ def test_the_guesses_fit_what_the_other_player_has_shown() -> None:
         hand, pile = agent.guess(table, list(agent.each(table.unseen)), rng)
         assert (hand & agent.SUIT_BITS[hearts]).bit_count() <= 1
         assert hand.bit_count() == table.unknown + table.theirs.bit_count()
-        assert len(pile) + table.unknown == table.unseen.bit_count()
+        assert len(pile) == table.face_down
 
 
 def test_the_agent_goes_for_good_cards_and_leaves_bad_ones() -> None:
@@ -394,11 +511,11 @@ def test_the_agent_goes_for_good_cards_and_leaves_bad_ones() -> None:
         random.Random(1).shuffle(others)
         doc = position([["9H", *others[:12]], mine], [*others[12:37], up])
         play(doc, "9H")
-        assert whist.agent_play(doc, 1) == plays, up
+        assert whist.agent_play(doc, 1, BEST) == plays, up
 
 
-@pytest.mark.parametrize("count", whist.COUNTS)
-def test_the_agent_beats_random_play(count: int) -> None:
+@pytest.mark.parametrize(("count", "level"), [(13, 3), (13, BEST), (26, BEST)])
+def test_the_agent_beats_random_play(count: int, level: int) -> None:
     rng = random.Random(count)
     random.seed(count)
     won = 0.0
@@ -407,7 +524,8 @@ def test_the_agent_beats_random_play(count: int) -> None:
         while doc["phase"] == "play":
             seat = doc["turn"]
             legal = trumps.legal_cards(doc, seat)
-            chosen = whist.agent_play(doc, seat) if seat == game % 2 else rng.choice(legal)
+            mine = seat == game % 2
+            chosen = whist.agent_play(doc, seat, level) if mine else rng.choice(legal)
             whist.play_card(doc, seat, chosen)
         won += (game % 2 in doc["winners"]) / len(doc["winners"])
     assert won >= 13

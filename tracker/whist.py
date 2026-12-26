@@ -12,7 +12,8 @@ House rules in force:
   each is a draw. A game is a single deal, and the lead changes hands for the next one.
 
 Players have to remember what has gone, as they would at a table. `view` only has what is in sight
-now, and never says what anyone took from the pile.
+now, and never says what anyone took from the pile. The host chooses how good the agent is, which
+is mostly how much it remembers.
 
 Cards are written as rank then suit letter, e.g. "10S" or "AH". Like every game on the site, a
 game is one JSON document that is loaded, changed by one action, and saved.
@@ -33,6 +34,9 @@ HAND_SIZE: int = 13
 ALL_TRICKS: int = 26
 # How many tricks can count: the last 13, or all of them
 COUNTS: tuple[int, ...] = (HAND_SIZE, ALL_TRICKS)
+# How good the agent is, from 1 up to the best
+BEST_LEVEL: int = len(whist_agent.LEVELS)
+USUAL_LEVEL: int = 3
 MAX_RECORDED_DECISIONS: int = 600
 MAX_STEPS_PER_REQUEST: int = 2000
 
@@ -45,9 +49,13 @@ def new_game(settings: Doc) -> Doc:
     count: object = settings.get("count", HAND_SIZE)
     if not isinstance(count, int) or count not in COUNTS:
         raise GameError("Either the last 13 tricks count, or all 26")
+    level: object = settings.get("level", USUAL_LEVEL)
+    if type(level) is not int or not 1 <= level <= BEST_LEVEL:
+        raise GameError(f"The difficulty goes from 1 to {BEST_LEVEL}")
     doc: Doc = rooms.new_room(KIND, settings.get("name"), settings.get("bots", 1), MAX_PLAYERS)
     return doc | {
         "count": count,
+        "level": level,
         "trumps": None,
         "hands": [],
         # The pile is drawn from the end, so its last card is the one face up
@@ -69,7 +77,8 @@ def new_game(settings: Doc) -> Doc:
 
 
 def upgrade(doc: Doc) -> None:
-    """Nothing to bring up to date: there is only one saved shape so far."""
+    """Games saved when every agent was the best one carry on that way."""
+    doc.setdefault("level", BEST_LEVEL)
 
 
 def start(doc: Doc, person: int) -> None:
@@ -146,8 +155,8 @@ def finish_game(doc: Doc) -> None:
 
 
 def seen_by(doc: Doc, seat: int) -> whist_agent.Seen:
-    """Everything a player could know if they remembered it all: their own hand, the cards that
-    have been played, and the face-up cards that each player took."""
+    """Everything that has been in sight for a player: their own hand, the cards that have been
+    played, and the face-up cards that each player took."""
     return whist_agent.Seen(
         seat=seat,
         hand=list(doc["hands"][seat]),
@@ -159,9 +168,12 @@ def seen_by(doc: Doc, seat: int) -> whist_agent.Seen:
     )
 
 
-def agent_play(doc: Doc, seat: int) -> str:
+def agent_play(doc: Doc, seat: int, level: int) -> str:
+    """The card an agent would play, at a level from 1 up to `BEST_LEVEL`."""
     legal: list[str] = legal_cards(doc, seat)
-    return legal[0] if len(legal) == 1 else whist_agent.choose(seen_by(doc, seat), legal)
+    if len(legal) == 1:
+        return legal[0]
+    return whist_agent.choose(seen_by(doc, seat), legal, whist_agent.LEVELS[level - 1])
 
 
 def run(doc: Doc) -> None:
@@ -172,7 +184,7 @@ def run(doc: Doc) -> None:
         seat: int = doc["turn"]
         if doc["seats"][seat]["kind"] != "bot" or not rooms.agent_ready(doc):
             return
-        play_card(doc, seat, agent_play(doc, seat))
+        play_card(doc, seat, agent_play(doc, seat, doc["level"]))
 
     raise GameError("The agent did not finish its turns")
 
@@ -181,8 +193,8 @@ def run(doc: Doc) -> None:
 
 
 def record_decision(doc: Doc, seat: int, legal: list[str], choice: str) -> None:
-    """Keep what a person chose beside what the agent would have done, for calibration. A turn
-    with only one possible card is not a decision."""
+    """Keep what a person chose beside what the best agent would have done, for calibration. A
+    turn with only one possible card is not a decision."""
     if len(legal) < 2 or doc["decisions"] + len(doc["record"]) >= MAX_RECORDED_DECISIONS:
         return
     doc["record"].append(
@@ -198,7 +210,7 @@ def record_decision(doc: Doc, seat: int, legal: list[str], choice: str) -> None:
             "up": doc["pile"][-1] if doc["pile"] else None,
             "tricks": list(doc["tricks"]),
             "choice": choice,
-            "agent": agent_play(doc, seat),
+            "agent": agent_play(doc, seat, BEST_LEVEL),
         }
     )
 

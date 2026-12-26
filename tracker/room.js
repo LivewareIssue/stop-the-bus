@@ -8,6 +8,8 @@
 //   settings    choices for a new game: a number is { id, label, value, min, max }, and a pick
 //               from a few is { id, label, value, options: [[text, value], ...] }
 //               or, for a longer list, a drop-down with `choices` in place of `options`
+//               or, for a slider, { id, label, value, levels: [text, ...] } with values from 1.
+//               One with `forAgents` is only shown if there are any
 //   minPlayers  the fewest players the game takes, if that is more than 2
 //   maxPlayers  the most players the game takes
 //   places      (main) => draw who is playing in the waiting room, if people choose their places.
@@ -102,7 +104,16 @@ function dropDown(setting, value) {
   list.addEventListener("change", () => { lobby.settings[setting.id] = list.value; });
   return list;
 }
+// Drawing the page again would stop a slider in the middle of being moved, so moving it doesn't
+function slider(setting, value) {
+  const box = el("div", "slider"), label = el("label", null, setting.label), range = el("input"), says = el("p", "note");
+  range.type = "range"; range.id = label.htmlFor = setting.id; range.min = 1; range.max = setting.levels.length; range.value = value;
+  const show = () => { says.textContent = setting.levels[range.value - 1]; range.setAttribute("aria-valuetext", says.textContent); };
+  range.addEventListener("input", () => { lobby.settings[setting.id] = Number(range.value); show(); });
+  show(); box.append(label, range, says); return box;
+}
 function settingRow(setting, value, onChange) {
+  if (setting.levels) return slider(setting, value);
   const row = el("div", "field");
   row.append(el("label", null, setting.label), setting.choices ? dropDown(setting, value) : setting.options ? optionButtons(setting.label, setting.options, value, onChange) : stepper(value, setting.min, setting.max, onChange, setting.step, setting.show));
   return row;
@@ -246,11 +257,13 @@ function memberUrl(game, key) { return "?g=" + encodeURIComponent(game) + "&k=" 
 function renderCreate(main, actions) {
   const block = el("section", "block");
   nameField(block, lobby.money);
-  for (const setting of PAGE.settings || []) block.append(settingRow(setting, lobby.settings[setting.id], v => { lobby.settings[setting.id] = v; render(); }));
+  const settings = forAgents => { for (const setting of PAGE.settings || []) if (!setting.forAgents === !forAgents) block.append(settingRow(setting, lobby.settings[setting.id], v => { lobby.settings[setting.id] = v; render(); })); };
+  settings(false);
   const setBots = v => { lobby.bots = v; render(); };
   const agents = PAGE.maxPlayers === 2 ? { label: "Play against", options: [["Agent", 1], ["Person", 0]] } : { label: "Agents", min: 0, max: PAGE.maxPlayers - 1 };
   if (PAGE.extras) PAGE.extras(block);
   if (!PAGE.places) block.append(settingRow(agents, lobby.bots, setBots));
+  if (lobby.bots) settings(true);
   renderMoneyChoice(block);
   if (PAGE.maxPlayers > 2 && !PAGE.places) block.append(el("p", "note", "You can change the agents again in the waiting room. A game has " + (PAGE.minPlayers || 2) + " to " + PAGE.maxPlayers + " players in all."));
   main.append(block);

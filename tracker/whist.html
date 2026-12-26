@@ -82,7 +82,17 @@ function renderResult(main, actions) {
 startRoom({
   kind: "whist",
   name: "German whist",
-  settings: [{ id: "count", label: "Tricks that count", value: 13, options: [["Last\u00a013", 13], ["All\u00a026", 26]] }],
+  settings: [
+    { id: "count", label: "Tricks that count", value: 13, options: [["Last\u00a013", 13], ["All\u00a026", 26]] },
+    // What the agent remembers at each level. whist_agent.py has the same list
+    { id: "level", label: "Difficulty", forAgents: true, value: 3, levels: [
+      "Remembers the last turn only",
+      "Remembers 3 turns, top 3 trumps",
+      "Remembers 5 turns, top 5 trumps, all aces",
+      "Remembers 11 turns, top 8 trumps, all aces and kings",
+      "Remembers everything",
+    ] },
+  ],
   maxPlayers: 2,
   waiting: v => v.phase === "game_over" || v.turn !== v.you,
   render(main, actions) {
