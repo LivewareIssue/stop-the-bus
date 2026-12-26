@@ -358,12 +358,13 @@ function render() {
     actions.append(el("p", "wait", problem ? "Could not load the game." : "Loading the game…"));
     if (problem) actions.append(textButton("btn", "Try again", () => { problem = ""; render(); refresh().then(schedulePoll); }));
   }
-  else if (ended) actions.append(el("p", "wait", "The host ended this game" + (money && money.closed ? ", so everyone got their money back." : ".")));
+  else if (ended && view.phase !== "game_over") actions.append(el("p", "wait", "The host ended this game" + (money && money.closed ? ", so everyone got their money back." : ".")));
   else if (view.phase === "lobby") renderWaitingRoom(main, actions);
   else if (money && money.closed) actions.append(el("p", "wait", "This game closed after a day without a move, so everyone got their money back."));
   else {
     PAGE.render(main, actions);
     if (money && view.phase === "game_over") actions.lastElementChild.before(moneyResult());
+    if (ended) actions.lastElementChild.replaceWith(el("p", "wait", "The host ended this game."));   // In place of Play again
     // Leave someone who has scrolled up to watch the others where they are until it is their turn
     main.scrollTop = PAGE.board || (scrolledUp && PAGE.waiting(view)) ? top : main.scrollHeight;
   }

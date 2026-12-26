@@ -395,12 +395,19 @@ def test_a_waiting_room_can_be_ended() -> None:
     assert ok(host | {"op": "start"})["view"]["phase"] == "lobby"
 
 
-def test_a_finished_game_cannot_be_ended() -> None:
-    game, keys = table("sevens", 2, 0)
+@pytest.mark.parametrize("kind", KINDS)
+def test_ending_a_finished_game_does_not_change_who_won_what(kind: str, store: SqliteStore) -> None:
+    game, keys = table(kind, 3 if kind == "blob" else 2, 0)
     last = play(game, keys, random.Random(5))
-    assert not last[0]["can_end"]
-    assert "already finished" in call({"op": "end", "game": game, "key": keys[0]})[1]["error"]
-    assert len(ok({"op": "state", "game": game, "key": keys[0]})["money"]["past"]) == 1
+    assert last[0]["can_end"] and not last[1]["can_end"]
+    paid_out = [ok({"op": "state", "game": game, "key": key})["money"] for key in keys]
+    assert len(paid_out[0]["past"]) == 1 and not paid_out[0]["past"][0]["refunded"]
+    ended = ok({"op": "end", "game": game, "key": keys[0]})
+    assert ended["ended"] and not ended["can_end"] and ended["view"]["phase"] == "game_over"
+    again = {"op": "again", "game": game, "key": keys[1], "games_played": 1}
+    assert ok(again)["view"]["phase"] == "game_over", "it can't be played again"
+    assert [ok({"op": "state", "game": game, "key": key})["money"] for key in keys] == paid_out
+    check_accounts(store)
 
 
 def test_a_result_missed_by_a_closed_phone_can_still_be_found() -> None:
