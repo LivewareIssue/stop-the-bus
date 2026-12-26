@@ -70,6 +70,14 @@ PAGES: dict[str, str] = {
     "account": (HERE / "account.html").read_text(encoding="utf-8"),
     "settings": (HERE / "settings.html").read_text(encoding="utf-8"),
 }
+# Pages are folders, so that the links between them can be relative. If an address is missing its
+# last slash the browser has to add it, because this site can be shared under an address it doesn't
+# know, and so can't send anyone to the right one itself
+ADD_SLASH: str = """<!DOCTYPE html>
+<title>Card games</title>
+<script>const to = new URL(location.href); to.pathname += "/"; location.replace(to);</script>
+"""
+
 # Files the pages load, with their content types
 ASSETS: dict[str, tuple[str, str]] = {
     **{
@@ -460,10 +468,7 @@ def handler(event: dict[str, Any], context: object = None) -> dict[str, Any]:
     route: str = "/".join(segments[1:])
 
     if method == "GET" and route in PAGES:
-        # Pages are folders, so that the links between them can be relative
-        if not path.endswith("/"):
-            return respond(308, "", "text/plain", location=f"/{TOKEN}/{route}/".replace("//", "/"))
-        return respond(200, PAGES[route], HTML)
+        return respond(200, PAGES[route] if path.endswith("/") else ADD_SLASH, HTML)
 
     if method == "GET" and route in ASSETS:
         body, content_type = ASSETS[route]
