@@ -29,6 +29,7 @@ PRICES: dict[str, dict[str, int]] = {
     "blob": {"start": 20, "blob": 5},
     "trumps": {"hand": 10},
     "stopbus": {"life": 20},
+    "whist": {"start": 20},
 }
 # Prices go up and down in steps of 5p, which is also the lowest
 PRICE_STEP: int = 5
@@ -98,6 +99,8 @@ def costs(doc: Doc, seat: int) -> list[Cost]:
             counts = {"start": 1, "blob": blob.total_blobs(doc)[seat]}
         case "trumps":
             counts = {"hand": doc["hands_in"][seat]}
+        case "whist":
+            counts = {"start": 1}
         case _:
             counts = {"life": doc["starting_lives"]}
     prices: dict[str, int] = doc["money"]["prices"]
@@ -123,7 +126,7 @@ def pot(doc: Doc) -> int:
 def winners(doc: Doc) -> list[int]:
     """The seats that won. An agent that outlives every person in Stop the Bus has won, even if
     more than one did."""
-    if doc["kind"] == "blob":
+    if doc["kind"] in ("blob", "whist"):  # More than one player can win these
         return list(doc["winners"])
     if doc["winner"] is not None:
         return [doc["winner"]]

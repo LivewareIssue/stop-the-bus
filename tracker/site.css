@@ -92,6 +92,8 @@ footer { padding: 6px 16px 12px; display: flex; align-items: center; justify-con
 .field { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .field label { font-weight: 600; }
 input[type="text"], select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-height: 42px; width: 100%; }
+.slider label { font-weight: 600; }
+.slider input { display: block; width: 100%; height: 42px; margin: 0; accent-color: var(--accent); }
 .stepper { display: flex; align-items: center; gap: 8px; }
 .stepper button { width: 42px; height: 42px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); font-size: 1.2rem; font-weight: 700; }
 .options { display: flex; gap: 6px; }
@@ -198,6 +200,20 @@ footer .links { display: flex; gap: 14px; margin-left: auto; }
 .hand-key { background: none; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; min-height: 34px; font-weight: 700; }
 .player-row { display: grid; grid-template-columns: 1fr 7.2rem; gap: 8px; }
 .player-row .btn { min-height: 42px; padding: 6px 8px; font-size: .9rem; }
+
+/* --- German whist --- */
+.whist-top { grid-template-columns: 30px 1fr auto; padding: 0; }
+.whist-table { flex-direction: row; gap: clamp(10px, 4vw, 22px); }
+.whist-pile, .whist-trick, .whist-picked { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.whist-pile .card { --cw: 44px; box-shadow: 2px 2px 0 var(--card-edge), 4px 4px 0 var(--line); margin: 0 4px 4px 0; }
+/* Wide enough for seven cards to a row, so that 13 take two */
+.whist-trick { min-width: 0; }
+.whist-trick .played { flex-wrap: nowrap; }
+.whist-picked { margin-left: auto; white-space: nowrap; }
+.whist-picked .card { --cw: 44px; }
+.whist-hand { gap: 4px; }
+.whist-hand .card { --cw: clamp(32px, 10.3vw, 50px); }
+.whist-hand .card.new { outline-offset: -1px; }
 
 /* --- Avatars --- */
 .face { width: 30px; flex: none; }

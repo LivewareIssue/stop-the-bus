@@ -441,6 +441,17 @@ def test_an_ended_game_has_no_timer(clock: Clock) -> None:
     assert answer["ended"] and "agent_in" not in answer
 
 
+def test_a_finished_game_can_be_ended(clock: Clock) -> None:
+    table = four_people(limit=60)
+    doc = tracker.STORE.get(table.game)
+    codenames.finish(doc, RED)
+    assert tracker.STORE.update(doc | {"version": doc["version"] + 1}, doc["version"])
+    assert table.ask(0, "state")["can_end"] and not table.ask(1, "state")["can_end"]
+    answer = table.ask(0, "end")
+    assert answer["ended"] and answer["view"]["winner"] == RED and "agent_in" not in answer
+    assert table.ask(0, "again", games_played=1)["view"]["phase"] == "game_over"
+
+
 # --- agents ---
 
 

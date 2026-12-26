@@ -35,6 +35,7 @@ const GAMES = {
   trumps: { name: "Trumps", path: "trumps/" },
   sevens: { name: "Sevens", path: "sevens/" },
   blob: { name: "Blob", path: "blob/" },
+  whist: { name: "German whist", path: "whist/" },
   codenames: { name: "Codenames", path: "codenames/" },
 };
 // For following a game played with real cards. Nothing here is kept on the server.
@@ -50,7 +51,7 @@ function describe(view) {
   else if (view.phase === "game_over") where = "finished";
   else if (view.kind === "trumps") where = "hand " + view.hand_number + " of 7";
   else if (view.kind === "blob") where = "hand " + view.hand_number + " of " + view.hand_sizes.length;
-  else if (view.kind === "sevens" || view.kind === "codenames") where = "in play";
+  else if (["sevens", "whist", "codenames"].includes(view.kind)) where = "in play";
   else where = "round " + view.round_number;
   const turn = view.kind === "stopbus" ? view.current : view.turn;
   const yours = view.phase !== "lobby" && view.phase !== "game_over" && turn === view.you;

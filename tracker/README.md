@@ -2,10 +2,10 @@
 
 A small site for playing card games on phones, served by one AWS Lambda function.
 
-- **Stop the Bus** (`play/`), **Trumps** (`trumps/`), **Sevens** (`sevens/`) and **Blob**
-  (`blob/`) are online games for any mix of people and rules-based agents. So is **Codenames**
-  (`codenames/`), where people choose their team in the waiting room and agents fill the places
-  that are left. One person
+- **Stop the Bus** (`play/`), **Trumps** (`trumps/`), **Sevens** (`sevens/`), **Blob**
+  (`blob/`) and **German whist** (`whist/`, for two) are online games for any mix of people and
+  rules-based agents. So is **Codenames** (`codenames/`), where people choose their team in the
+  waiting room and agents fill the places that are left. One person
   creates a game and gets a single link to send round; everyone who opens it takes a place in a
   waiting room, the host chooses how many agents sit in, and then deals. Each person plays on their own phone and only sees their own cards. The
   server deals and runs the game.
@@ -48,6 +48,10 @@ are shared (`rooms.py`, `store.py`, `room.js`).
   simulation engine; `trumps.py`, `sevens.py` and `blob.py` each hold the rules of their game
   and a simple agent for its agent seats. Blob plays its tricks with the code in `trumps.py`.
   Its agents also use `blob_net.json`, which comes from `training/blob_train.py`.
+  German whist (`whist.py`) uses that code too, and its agent is in `whist_agent.py`. The agent is
+  only given what a person in its seat could have seen, and its difficulty is how much of that it
+  remembers and how hard it thinks. It tries its cards against guesses at the rest while there is a
+  pile. With everything remembered it works out the last 13 tricks exactly.
   Codenames (`codenames.py`) comes with one set of words, `codenames_words.json`. Its agents only
   play with those. They choose clues from `codenames_clues.txt`, and know which words are related
   from `codenames_vectors.bin`, which `training/codenames_vectors.py` makes out of

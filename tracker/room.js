@@ -8,6 +8,8 @@
 //   settings    choices for a new game: a number is { id, label, value, min, max }, and a pick
 //               from a few is { id, label, value, options: [[text, value], ...] }
 //               or, for a longer list, a drop-down with `choices` in place of `options`
+//               or, for a slider, { id, label, value, levels: [text, ...] } with values from 1.
+//               One with `forAgents` is only shown if there are any
 //   minPlayers  the fewest players the game takes, if that is more than 2
 //   maxPlayers  the most players the game takes
 //   places      (main) => draw who is playing in the waiting room, if people choose their places.
@@ -102,7 +104,16 @@ function dropDown(setting, value) {
   list.addEventListener("change", () => { lobby.settings[setting.id] = list.value; });
   return list;
 }
+// Drawing the page again would stop a slider in the middle of being moved, so moving it doesn't
+function slider(setting, value) {
+  const box = el("div", "slider"), label = el("label", null, setting.label), range = el("input"), says = el("p", "note");
+  range.type = "range"; range.id = label.htmlFor = setting.id; range.min = 1; range.max = setting.levels.length; range.value = value;
+  const show = () => { says.textContent = setting.levels[range.value - 1]; range.setAttribute("aria-valuetext", says.textContent); };
+  range.addEventListener("input", () => { lobby.settings[setting.id] = Number(range.value); show(); });
+  show(); box.append(label, range, says); return box;
+}
 function settingRow(setting, value, onChange) {
+  if (setting.levels) return slider(setting, value);
   const row = el("div", "field");
   row.append(el("label", null, setting.label), setting.choices ? dropDown(setting, value) : setting.options ? optionButtons(setting.label, setting.options, value, onChange) : stepper(value, setting.min, setting.max, onChange, setting.step, setting.show));
   return row;
@@ -180,6 +191,7 @@ const PRICES = {
   blob: [["start", "To start", 20], ["blob", "Each blob", 5]],
   trumps: [["hand", "Each hand", 10]],
   stopbus: [["life", "Each life", 20]],
+  whist: [["start", "To start", 20]],
 };
 const PRICE_STEP = 5, HIGHEST_PRICE = 100;
 // Prices in words, for the waiting room
@@ -188,6 +200,7 @@ const PRICES_TEXT = {
   blob: p => Money.brief(p.start) + " to start and " + Money.brief(p.blob) + " a blob.",
   trumps: p => Money.brief(p.hand) + " for each hand you’re in, and free on a dog’s chance.",
   stopbus: (p, lives) => Money.brief(p.life) + " a life" + (lives ? ", so " + Money.brief(p.life * lives) + " to join." : " to join."),
+  whist: p => Money.brief(p.start) + " to start.",
 };
 function pricesText(prices, lives) { return PRICES_TEXT[PAGE.kind](prices, lives) + " The winner takes the lot."; }
 function agentsText(play) { return play ? "The bank pays for the agents, and keeps the pot if one wins." : "Agents don’t pay. If one wins, everyone gets their money back."; }
@@ -244,14 +257,15 @@ function memberUrl(game, key) { return "?g=" + encodeURIComponent(game) + "&k=" 
 function renderCreate(main, actions) {
   const block = el("section", "block");
   nameField(block, lobby.money);
-  for (const setting of PAGE.settings || []) block.append(settingRow(setting, lobby.settings[setting.id], v => { lobby.settings[setting.id] = v; render(); }));
+  const settings = forAgents => { for (const setting of PAGE.settings || []) if (!setting.forAgents === !forAgents) block.append(settingRow(setting, lobby.settings[setting.id], v => { lobby.settings[setting.id] = v; render(); })); };
+  settings(false);
+  const setBots = v => { lobby.bots = v; render(); };
+  const agents = PAGE.maxPlayers === 2 ? { label: "Play against", options: [["Agent", 1], ["Person", 0]] } : { label: "Agents", min: 0, max: PAGE.maxPlayers - 1 };
   if (PAGE.extras) PAGE.extras(block);
-  if (!PAGE.places) {
-    const bt = el("div", "field"); bt.append(el("label", null, "Agents"), stepper(lobby.bots, 0, PAGE.maxPlayers - 1, v => { lobby.bots = v; render(); }));
-    block.append(bt);
-  }
+  if (!PAGE.places) block.append(settingRow(agents, lobby.bots, setBots));
+  if (lobby.bots) settings(true);
   renderMoneyChoice(block);
-  if (!PAGE.places) block.append(el("p", "note", "You can change the agents again in the waiting room. A game has " + (PAGE.minPlayers || 2) + " to " + PAGE.maxPlayers + " players in all."));
+  if (PAGE.maxPlayers > 2 && !PAGE.places) block.append(el("p", "note", "You can change the agents again in the waiting room. A game has " + (PAGE.minPlayers || 2) + " to " + PAGE.maxPlayers + " players in all."));
   main.append(block);
   if (lobby.money && !Accounts.current()) { actions.append(loginButton("Log in to play for money", location.pathname + "?money=1")); return; }
   actions.append(textButton("btn primary", busy ? "Setting up…" : "Create game", async () => {
@@ -296,7 +310,8 @@ function renderWaitingRoom(main, actions) {
   if (navigator.share) two.append(textButton("btn primary", "Share link", () => { navigator.share({ title: PAGE.name, text: "Join my game of " + PAGE.name, url: inviteLink() }).catch(() => {}); }));
   two.append(textButton("btn", "Copy link", copy));
   invite.append(two, el("p", "note", shared || "One link for everyone. Each person who opens it takes a place, until the " + (PAGE.board ? "game starts." : "cards are dealt.")));
-  main.append(invite);
+  // Nobody else can join a full game. Agents that only fill places give them up to people
+  if ((PAGE.places ? view.people.length : total) < view.max_players) main.append(invite);
   if (PAGE.places) PAGE.places(main); else renderSeated(main, total);
   if (money) {
     const block = el("section", "block"); block.append(el("span", "label", "For money"), el("p", "note", pricesText(money.prices, view.starting_lives)));
@@ -343,12 +358,13 @@ function render() {
     actions.append(el("p", "wait", problem ? "Could not load the game." : "Loading the game…"));
     if (problem) actions.append(textButton("btn", "Try again", () => { problem = ""; render(); refresh().then(schedulePoll); }));
   }
-  else if (ended) actions.append(el("p", "wait", "The host ended this game" + (money && money.closed ? ", so everyone got their money back." : ".")));
+  else if (ended && view.phase !== "game_over") actions.append(el("p", "wait", "The host ended this game" + (money && money.closed ? ", so everyone got their money back." : ".")));
   else if (view.phase === "lobby") renderWaitingRoom(main, actions);
   else if (money && money.closed) actions.append(el("p", "wait", "This game closed after a day without a move, so everyone got their money back."));
   else {
     PAGE.render(main, actions);
     if (money && view.phase === "game_over") actions.lastElementChild.before(moneyResult());
+    if (ended) actions.lastElementChild.replaceWith(el("p", "wait", "The host ended this game."));   // In place of Play again
     // Leave someone who has scrolled up to watch the others where they are until it is their turn
     main.scrollTop = PAGE.board || (scrolledUp && PAGE.waiting(view)) ? top : main.scrollHeight;
   }
