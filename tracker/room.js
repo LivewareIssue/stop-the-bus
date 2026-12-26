@@ -27,7 +27,7 @@ const SUITS = { S: ["♠︎", "spades", false], H: ["♥︎", "hearts", true], D
 const RANK_NAMES = { A: "Ace", J: "Jack", Q: "Queen", K: "King" };
 const params = new URLSearchParams(location.search);
 const GAME = params.get("g"), JOIN = params.get("j");
-const NAME_KEY = "stb-name", KEY_KEY = "stb-key-" + GAME, GAMES_KEY = "stb-games";
+const NAME_KEY = "stb-name", KEY_KEY = "stb-key-" + GAME;
 
 function recall(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
 function remember(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* not essential */ } }
@@ -43,19 +43,12 @@ let problem = "";           // last error, shown in the footer
 let looks = [];             // everyone's avatar, by seat, or null for a person without one
 let money = null;           // the pot and what this seat has paid and won, if the game is for money
 let ended = false;          // whether the host has ended the game
+let inviting = [];          // who to invite to a new game once it is created
 let lobby = { name: Accounts.current() ? Accounts.current().name : recall(NAME_KEY) || "", bots: 2, settings: {}, money: params.has("money"), agentsPay: false, prices: {} };
+let invitees = [];          // everyone with an account, for the waiting room to invite
+let invites = {};           // which of them are "here", "invited" or have "declined"
 let polls = 0, pollTimer = null, shared = "";
 let agentIn = null;         // seconds until an agent plays, or null if none is about to
-
-// Keep a short list of this phone's games, so the home page can offer to carry on with them
-function rememberGame(id, key, kind) {
-  remember("stb-key-" + id, key);
-  try {
-    const list = JSON.parse(recall(GAMES_KEY) || "[]").filter(g => g.id !== id);
-    list.unshift({ id, key, kind, at: Date.now() });
-    remember(GAMES_KEY, JSON.stringify(list.slice(0, 12)));
-  } catch (e) { /* not essential */ }
-}
 
 /* ---------- drawing helpers ---------- */
 function parse(code) { return { rank: code.slice(0, -1), suit: code.slice(-1) }; }
@@ -146,7 +139,7 @@ async function api(body) {
 }
 // Keep the latest answer about the game, and what it says about the balance of whoever is playing
 function take(data) {
-  view = data.view; viewedAt = Date.now(); looks = data.looks; money = data.money || null; ended = data.ended;
+  view = data.view; viewedAt = Date.now(); looks = data.looks; money = data.money || null; ended = data.ended; invites = data.invites || {};
   Accounts.keep(money && money.you);
   Menu.show(money && { pot: money.game ? money.pot : null, person: money.you });
 }
@@ -168,6 +161,14 @@ async function refresh() {
     if (data.view) { polls = 0; problem = ""; take(data); render(); }
     else if (problem) { problem = ""; render(); }
   } catch (e) { problem = e.message; agentIn = null; render(); }
+  if (KEEPS_ACCOUNTS && view && view.phase === "lobby" && !ended) findInvitees();
+}
+// Someone may have only just made their account
+async function findInvitees() {
+  try {
+    const found = (await Accounts.everyone()).people.map(({ id, name, look }) => ({ id, name, look }));
+    if (JSON.stringify(found) !== JSON.stringify(invitees)) { invitees = found; if (GAME) render(); else drawInvitePicker(); }
+  } catch (e) { /* the link still works */ }
 }
 // Ask again only while something can change without us: another person's move or arrival.
 function waitingOnSomeoneElse() {
@@ -250,30 +251,54 @@ function nameField(block, forMoney) {
 function introduction(forMoney) {
   const me = Accounts.current();
   if (!forMoney) remember(NAME_KEY, lobby.name);
-  return { name: forMoney ? me.name : lobby.name, look: me ? me.look : null, account: forMoney ? me.id : null };
+  return { name: forMoney ? me.name : lobby.name, look: me ? me.look : null, me: me ? me.id : null, account: forMoney ? me.id : null };
 }
 function memberUrl(game, key) { return "?g=" + encodeURIComponent(game) + "&k=" + encodeURIComponent(key); }
+
+function inviteeRow(p, note, b) {
+  const row = el("div", "invite-row"), who = el("b", null, p.name);
+  if (note) who.append(el("small", null, note));
+  b.setAttribute("aria-label", b.textContent + " " + p.name);
+  row.append(pictureOf(p.look, p.name), who, b); return row;
+}
+// Everyone else with an account, to pick from for a new game. They are invited once it is created.
+// The list is filled in by itself, because drawing the whole page again would close a drop-down
+const invitePicker = el("section", "block tight");
+function drawInvitePicker() {
+  const me = Accounts.current(), others = invitees.filter(p => !(me && p.id === me.id));
+  invitePicker.replaceChildren(el("span", "label", "Invite a player"));
+  invitePicker.style.display = others.length && !(PAGE.maxPlayers === 2 && lobby.bots) ? "" : "none";
+  for (const p of others) {
+    const on = inviting.includes(p.id);
+    const b = textButton("btn" + (on ? " on" : ""), on ? "Inviting" : "Invite", () => {
+      inviting = on ? inviting.filter(id => id !== p.id) : [...inviting, p.id].slice(1 - PAGE.maxPlayers);   // The last ones chosen, if there isn't room for them all
+      lobby.bots = Math.min(lobby.bots, PAGE.maxPlayers - 1 - inviting.length);
+      render();
+    });
+    b.setAttribute("aria-pressed", String(on)); invitePicker.append(inviteeRow(p, null, b));
+  }
+}
 
 function renderCreate(main, actions) {
   const block = el("section", "block");
   nameField(block, lobby.money);
   const settings = forAgents => { for (const setting of PAGE.settings || []) if (!setting.forAgents === !forAgents) block.append(settingRow(setting, lobby.settings[setting.id], v => { lobby.settings[setting.id] = v; render(); })); };
   settings(false);
-  const setBots = v => { lobby.bots = v; render(); };
-  const agents = PAGE.maxPlayers === 2 ? { label: "Play against", options: [["Agent", 1], ["Person", 0]] } : { label: "Agents", min: 0, max: PAGE.maxPlayers - 1 };
+  const setBots = v => { lobby.bots = v; if (PAGE.maxPlayers === 2 && v) inviting = []; render(); };
+  const agents = PAGE.maxPlayers === 2 ? { label: "Play against", options: [["Agent", 1], ["Person", 0]] } : { label: "Agents", min: 0, max: PAGE.maxPlayers - 1 - inviting.length };
   if (PAGE.extras) PAGE.extras(block);
   if (!PAGE.places) block.append(settingRow(agents, lobby.bots, setBots));
   if (lobby.bots) settings(true);
   renderMoneyChoice(block);
   if (PAGE.maxPlayers > 2 && !PAGE.places) block.append(el("p", "note", "You can change the agents again in the waiting room. A game has " + (PAGE.minPlayers || 2) + " to " + PAGE.maxPlayers + " players in all."));
-  main.append(block);
+  main.append(block, invitePicker); drawInvitePicker();
   if (lobby.money && !Accounts.current()) { actions.append(loginButton("Log in to play for money", location.pathname + "?money=1")); return; }
   actions.append(textButton("btn primary", busy ? "Setting up…" : "Create game", async () => {
     busy = true; problem = ""; render();
     try {
-      const choices = { op: "create", kind: PAGE.kind, bots: lobby.bots, money: lobby.money, agents_pay: lobby.money && lobby.agentsPay, prices: lobby.prices };
+      const choices = { op: "create", kind: PAGE.kind, bots: lobby.bots, money: lobby.money, agents_pay: lobby.money && lobby.agentsPay, prices: lobby.prices, invite: inviting };
       const data = await api(Object.assign(choices, introduction(lobby.money), lobby.settings));
-      rememberGame(data.game, data.key, PAGE.kind);
+      Accounts.rememberGame(data.game, data.key, PAGE.kind);
       location.replace(memberUrl(data.game, data.key));
     } catch (e) { problem = e.message; busy = false; render(); }
   }));
@@ -291,13 +316,24 @@ function renderJoin(main, actions) {
     busy = true; problem = ""; render();
     try {
       const data = await api(Object.assign({ op: "join", game: GAME, code: JOIN }, introduction(forMoney)));
-      rememberGame(data.game, data.key, PAGE.kind);
+      Accounts.rememberGame(data.game, data.key, PAGE.kind);
       location.replace(memberUrl(data.game, data.key));
     } catch (e) { problem = e.message; busy = false; render(); }
   }));
 }
 
 function inviteLink() { return location.origin + location.pathname + "?g=" + encodeURIComponent(GAME) + "&j=" + encodeURIComponent(view.join) + (money ? "&m=1" : ""); }
+// Everyone with an account who isn't here yet. An invitation turns up on their All games page
+function renderInvitees(main) {
+  const me = Accounts.current(), others = invitees.filter(p => invites[p.id] !== "here" && !(me && p.id === me.id));
+  if (!others.length) return;
+  const block = el("section", "block tight"); block.append(el("span", "label", "Invite a player"));
+  for (const p of others) {
+    const asked = invites[p.id] === "invited";
+    block.append(inviteeRow(p, invites[p.id] === "declined" ? "Declined" : null, textButton("btn", asked ? "Invited" : "Invite", () => send({ op: "invite", who: p.id }), asked)));
+  }
+  main.append(block);
+}
 function renderWaitingRoom(main, actions) {
   const total = view.people.length + view.bots;
 
@@ -311,7 +347,7 @@ function renderWaitingRoom(main, actions) {
   two.append(textButton("btn", "Copy link", copy));
   invite.append(two, el("p", "note", shared || "One link for everyone. Each person who opens it takes a place, until the " + (PAGE.board ? "game starts." : "cards are dealt.")));
   // Nobody else can join a full game. Agents that only fill places give them up to people
-  if ((PAGE.places ? view.people.length : total) < view.max_players) main.append(invite);
+  if ((PAGE.places ? view.people.length : total) < view.max_players) { renderInvitees(main); main.append(invite); }
   if (PAGE.places) PAGE.places(main); else renderSeated(main, total);
   if (money) {
     const block = el("section", "block"); block.append(el("span", "label", "For money"), el("p", "note", pricesText(money.prices, view.starting_lives)));
@@ -352,14 +388,14 @@ function render() {
   const status = document.getElementById("status");
   status.textContent = problem; status.className = "status" + (problem ? " warn" : "");
 
-  if (!GAME) renderCreate(main, actions);
+  if (!GAME) { renderCreate(main, actions); main.scrollTop = top; }
   else if (!KEY) { if (JOIN) renderJoin(main, actions); else actions.append(el("p", "wait", "This link is missing its key. Ask for the invitation link again.")); }
   else if (!view) {
     actions.append(el("p", "wait", problem ? "Could not load the game." : "Loading the game…"));
     if (problem) actions.append(textButton("btn", "Try again", () => { problem = ""; render(); refresh().then(schedulePoll); }));
   }
   else if (ended && view.phase !== "game_over") actions.append(el("p", "wait", "The host ended this game" + (money && money.closed ? ", so everyone got their money back." : ".")));
-  else if (view.phase === "lobby") renderWaitingRoom(main, actions);
+  else if (view.phase === "lobby") { renderWaitingRoom(main, actions); main.scrollTop = top; }
   else if (money && money.closed) actions.append(el("p", "wait", "This game closed after a day without a move, so everyone got their money back."));
   else {
     PAGE.render(main, actions);
@@ -379,9 +415,10 @@ function startRoom(page) {
   lobby.bots = Math.min(lobby.bots, page.maxPlayers - 1);
   // Put a person's own key in the address, so reloading or bookmarking brings back their place
   if (GAME && KEY && !params.get("k")) history.replaceState(null, "", memberUrl(GAME, KEY));
-  if (GAME && KEY) { rememberGame(GAME, KEY, page.kind); Menu.backTo = location.pathname + "?g=" + encodeURIComponent(GAME); }
+  if (GAME && KEY) { Accounts.rememberGame(GAME, KEY, page.kind); Menu.backTo = location.pathname + "?g=" + encodeURIComponent(GAME); }
   render();
   // Someone whose account this phone hadn't heard of yet can now be shown who they are playing as
   if (!GAME && !Accounts.current()) Accounts.ready.then(() => { const me = Accounts.current(); if (me) { lobby.name = lobby.name || me.name; render(); } });
   if (GAME && KEY) refresh().then(schedulePoll);
+  if (!GAME && KEEPS_ACCOUNTS) { findInvitees(); setInterval(() => { if (!document.hidden) findInvitees(); }, 5000); }
 }

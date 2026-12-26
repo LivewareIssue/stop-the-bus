@@ -303,6 +303,8 @@ def test_a_game_for_money_needs_accounts() -> None:
     assert "already in this game" in call(join | {"account": account(0)})[1]["error"]
     joined = ok(join | {"account": account(1)})
     assert joined["money"]["account"] == account(1)
+    # Only the list of who can still be invited, in the waiting room, goes by account
+    assert joined.pop("invites") == {account(0): "here", account(1): "here"}
     assert account(0) not in json.dumps(joined)
     # Whatever the phone says, they play under the account's own name
     assert joined["view"]["people"] == ["P0", "P1"]

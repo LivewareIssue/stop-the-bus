@@ -15,6 +15,8 @@ It serves a home page, the online games, the table trackers, and people's accoun
 - `login.html`, `account.html`, `settings.html` and `avatar.html` are for people's accounts. Their
   endpoint `api/account` is in `accounts.py`. What a game played for money costs is worked out in
   `money.py`, and saved in people's accounts together with the move that costs it.
+- The home page also shows the games someone has been invited to. Its endpoint `api/invites` lists
+  them, and `invites.py` describes them.
 
 Every request must start with the secret path segment in TRACKER_TOKEN, so the function URL
 on its own is not enough to reach any of it.
@@ -32,6 +34,7 @@ from typing import Any
 import accounts
 import blob
 import codenames
+import invites
 import money
 import online
 import rooms
@@ -113,6 +116,7 @@ MAX_BODY_BYTES: dict[str, int] = {
     "api/game": 2048,
     "api/account": 4 * 1024 * 1024,
     "api/words": 1024 * 1024,
+    "api/invites": 2048,
 }
 
 
@@ -234,7 +238,8 @@ def answer(doc: rooms.Doc, person: int) -> dict[str, Any]:
     book: rooms.Doc = money.statement(doc, person)
     if book:
         book["money"]["you"] = STORE.standing(book["money"]["account"])
-    return {"view": game.view(doc, person)} | room | book
+    asked: rooms.Doc = invites.shown(doc) if STORE.keeps_accounts else {}
+    return {"view": game.view(doc, person)} | room | book | asked
 
 
 def save(before: rooms.Doc, doc: rooms.Doc) -> bool:
@@ -254,10 +259,50 @@ def account_api(payload: object) -> dict[str, Any]:
 
 def introduction(payload: dict[str, Any], account: rooms.Doc | None) -> rooms.Doc:
     """What a game keeps about someone new. If they are playing with an account it comes from
-    there, whatever their phone says."""
+    there, whatever their phone says. `who` is the account they are logged in to, which for a
+    game without money is only so that nobody invites them to it again."""
     if account is None:
-        return {"account": None, "look": rooms.clean_look(payload.get("look"))}
-    return {"account": account["id"], "name": account["name"], "look": account["look"]}
+        me: object = payload.get("me")
+        known: bool = STORE.keeps_accounts and isinstance(me, str) and bool(STORE.standing(me))
+        look: rooms.Doc | None = rooms.clean_look(payload.get("look"))
+        return {"account": None, "who": me if known else None, "look": look}
+    who: str = account["id"]
+    return {"account": who, "who": who, "name": account["name"], "look": account["look"]}
+
+
+def invites_api(payload: object) -> dict[str, Any]:
+    """The games somebody has been invited to, after saying no to one of them if they ask to."""
+    if not isinstance(payload, dict):
+        raise ValueError("Expected a JSON object")
+    if not STORE.keeps_accounts:
+        raise ValueError("This site does not keep accounts")
+    me: str = accounts.person_in(STORE, payload.get("me"))["id"]
+    match payload.get("op"):
+        case "list":
+            pass
+        case "decline":
+            decline(payload.get("game"), me)
+        case _:
+            raise ValueError("Unknown request")
+    return {
+        "invites": [
+            invites.describe(doc, me)
+            for doc in STORE.invitations(me)
+            if not rooms.is_full(doc, GAMES[doc["kind"]].MAX_PLAYERS)
+        ]
+    }
+
+
+def decline(game_id: object, who: str) -> None:
+    for _ in range(SAVE_ATTEMPTS):
+        doc: rooms.Doc | None = STORE.get(game_id) if isinstance(game_id, str) else None
+        if doc is None or who not in doc.get("invites", {}):
+            return  # There is nothing left to say no to
+        before: rooms.Doc = json.loads(json.dumps(doc))
+        doc["invites"][who]["declined"] = True
+        if save(before, doc):
+            return
+    raise ValueError("The game is busy. Try again.")
 
 
 def game_api(payload: object) -> dict[str, Any]:
@@ -277,6 +322,11 @@ def game_api(payload: object) -> dict[str, Any]:
         money.set_up(created, payload)
         account: rooms.Doc | None = money.account_for(created, payload, STORE)
         created["people"][rooms.HOST] |= introduction(payload, account)
+        asked: object = payload.get("invite", [])
+        if not isinstance(asked, list):
+            raise ValueError("Expected 'invite' to be a list")
+        for who in asked:
+            invites.send(created, rooms.HOST, who, GAMES[kind].MAX_PLAYERS, STORE)
         STORE.create(created)
         return {
             "game": created["id"],
@@ -308,6 +358,7 @@ def game_api(payload: object) -> dict[str, Any]:
             result["key"] = rooms.join_room(doc, payload.get("code"), name, game.MAX_PLAYERS)
             person: int = len(doc["people"]) - 1
             doc["people"][person] = introduction(payload, account) | doc["people"][person]
+            doc.get("invites", {}).pop(doc["people"][person]["who"], None)
             result["game"] = doc["id"]
         else:
             person = rooms.person_of(doc, payload.get("key"))
@@ -328,6 +379,8 @@ def game_api(payload: object) -> dict[str, Any]:
                 game.sit(doc, person, payload)
             case "bots" if not hasattr(game, "sit"):
                 rooms.set_bots(doc, person, payload.get("bots"), game.MAX_PLAYERS)
+            case "invite":
+                invites.send(doc, person, payload.get("who"), game.MAX_PLAYERS, STORE)
             case "start":
                 game.start(doc, person)
             case "act":
@@ -370,6 +423,7 @@ APIS: dict[str, Callable[[object], dict[str, Any]]] = {
     "api/game": game_api,
     "api/account": account_api,
     "api/words": lambda payload: word_sets.api(STORE, payload),
+    "api/invites": invites_api,
 }
 
 

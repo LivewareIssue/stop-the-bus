@@ -103,6 +103,14 @@ function phoneGames() {
   } catch (e) { /* storage unavailable */ }
   return list.filter(g => g && g.id && g.key && GAMES[g.kind]).slice(0, 8);
 }
+function rememberGame(id, key, kind) {
+  try {
+    localStorage.setItem("stb-key-" + id, key);
+    const list = JSON.parse(localStorage.getItem("stb-games") || "[]").filter(g => g.id !== id);
+    list.unshift({ id, key, kind, at: Date.now() });
+    localStorage.setItem("stb-games", JSON.stringify(list.slice(0, 12)));
+  } catch (e) { /* not essential */ }
+}
 function forgetGame(id) {
   try {
     localStorage.removeItem("stb-key-" + id);
@@ -122,6 +130,18 @@ async function currentGame() {
   return null;
 }
 function gamePage(game) { return page(GAMES[game.kind][1] + "?g=" + encodeURIComponent(game.id)); }
+
+/* ---------- invitations ---------- */
+// The games whoever is logged in has been invited to and could still join. invites.py has the details
+function invitations() { return post("api/invites", { op: "list", me: chosen() }).then(found => found.invites); }
+function decline(invite) { return post("api/invites", { op: "decline", me: chosen(), game: invite.game }).then(found => found.invites); }
+// Take a place in the game, and answer with the address of its page
+async function join(invite) {
+  const me = current();
+  const { game, key } = await post("api/game", { op: "join", game: invite.game, code: invite.join, name: me.name, look: me.look, me: me.id, account: invite.money ? me.id : null });
+  rememberGame(game, key, invite.kind);
+  return gamePage({ id: game, kind: invite.kind });
+}
 
 /* ---------- days ---------- */
 // Days end at 6am in the UK. Returns midnight UTC on the date something counts towards
@@ -150,7 +170,8 @@ return {
   GAMES, MAX_NAME, ready, loaded, listen(listener) { onChange = listener; },
   current, isAnonymous, use, playAnonymously: () => remember(ANONYMOUS), logOut, keep, refresh,
   everyone, person, create, rename: name => change("rename", { name }), setLook: look => change("look", { look: Avatar.clean(look) }), repay: amount => change("repay", { amount }),
-  phoneGames, forgetGame, askAfter, currentGame, gamePage, day, dayName, page, wayBack,
+  phoneGames, rememberGame, forgetGame, askAfter, currentGame, gamePage, day, dayName, page, wayBack,
+  invitations, decline, join,
   wordSets: (op, details) => post("api/words", { op, ...details }),
 };
 })();
