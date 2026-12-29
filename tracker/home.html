@@ -72,12 +72,46 @@ function category(title, entries) {
 category("Online games", GAMES);
 category("Game trackers, for a real table", TRACKERS);
 
+/* ---------- invitations ---------- */
+const status = document.getElementById("status"), invited = el("section", "block tight");
+let drawn = "", answering = false;
+function drawInvites(list) {
+  if (JSON.stringify(list) === drawn) return;
+  drawn = JSON.stringify(list);
+  invited.replaceChildren(el("span", "label", "Invitations"));
+  for (const invite of list) {
+    const row = el("div", "resume-row"), about = el("div", "resume"), answers = el("div", "answers"), name = GAMES[invite.kind].name;
+    about.append(el("b", null, name), el("small", null, "From " + invite.by + (invite.money ? " · for money" : "")));
+    const answer = (cls, text, onTap) => {
+      const b = el("button", cls, text); b.type = "button"; b.setAttribute("aria-label", text + " " + invite.by + "’s game of " + name);
+      b.addEventListener("click", async () => {
+        if (answering) return;
+        answering = true; status.textContent = "";
+        try { await onTap(); } catch (e) { status.textContent = e.message; }
+        answering = false; checkInvites();
+      });
+      answers.append(b);
+    };
+    answer("btn primary", "Join", async () => { location.href = await Accounts.join(invite); });
+    answer("btn", "Decline", async () => { drawInvites(await Accounts.decline(invite)); });
+    row.append(about, answers); invited.append(row);
+  }
+  if (list.length) main.prepend(invited); else invited.remove();
+}
+// New ones turn up while the page is open
+async function checkInvites() {
+  if (!KEEPS_ACCOUNTS || !Accounts.current() || document.hidden || answering) return;
+  try { const list = await Accounts.invitations(); if (!answering) drawInvites(list); } catch (e) { /* tried again soon */ }
+}
+Accounts.ready.then(checkInvites);
+setInterval(checkInvites, 4000);
+document.addEventListener("visibilitychange", checkInvites);
+
 const mine = Accounts.phoneGames();
 if (mine.length) {
   const block = el("section", "block tight");
   block.append(el("span", "label", "Your games on this phone"));
   main.append(block);
-  const status = document.getElementById("status");
   for (const game of mine) {
     const row = el("div", "resume-row"), a = el("a", "resume"); a.href = GAMES[game.kind].path + "?g=" + encodeURIComponent(game.id) + "&k=" + encodeURIComponent(game.key);
     const title = el("b", null, GAMES[game.kind].name), detail = el("small", null, "Checking…");

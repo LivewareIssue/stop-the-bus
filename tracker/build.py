@@ -16,6 +16,7 @@ AGENT_MODULES: tuple[str, ...] = ("Card", "Datalog", "Deck", "Game", "Hand", "Si
 SITE_FILES: tuple[str, ...] = (
     "handler.py",
     "rooms.py",
+    "invites.py",
     "online.py",
     "trumps.py",
     "sevens.py",

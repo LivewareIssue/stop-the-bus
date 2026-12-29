@@ -136,6 +136,23 @@ footer a { color: var(--muted); font-size: .85rem; }
 .resume-row .resume { flex: 1; min-width: 0; }
 .resume-row .btn { flex: none; min-height: 44px; padding: 6px 12px; font-size: .88rem; }
 .resume b { font-weight: 600; }
+div.resume { grid-template-columns: 1fr; }
+.answers { flex: none; display: flex; gap: 8px; }
+.invite-row { display: flex; align-items: center; gap: 10px; min-height: 52px; border-top: 1px solid var(--line); }
+.invite-row:first-of-type { border-top: none; }
+.invite-row .face { width: 34px; }
+.invite-row b { flex: 1; min-width: 0; font-size: .92rem; font-weight: 600; overflow-wrap: anywhere; }
+.invite-row small { display: block; font-weight: 400; color: var(--muted); font-size: .82rem; }
+.scroll-box { position: relative; }
+.scroll-list { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.scroll-list::-webkit-scrollbar { display: none; }
+.scroll-box.long { padding-right: 16px; }
+.scroll-bar { position: absolute; right: 0; width: 6px; border-radius: 3px; background: var(--muted); opacity: .6; pointer-events: none; }
+.scroll-box.long::before { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 6px; border-radius: 3px; background: var(--line); }
+.copy-row { display: flex; align-items: center; gap: 12px; padding-top: 10px; }
+.copy-row .link { flex: 1; min-width: 0; }
+.copy-row .btn { flex: none; min-height: 42px; padding: 6px 12px; font-size: .88rem; }
+.invite-row .btn { flex: none; min-width: 5.2rem; min-height: 42px; padding: 6px 12px; font-size: .88rem; }
 .resume small { color: var(--muted); grid-column: 1; }
 .resume .go { grid-row: 1 / 3; grid-column: 2; color: var(--accent); font-weight: 700; }
 footer .links { display: flex; gap: 14px; margin-left: auto; }

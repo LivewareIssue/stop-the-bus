@@ -41,13 +41,17 @@ def advise(body: object) -> tuple[int, dict[str, Any]]:
 def test_pages_are_served_only_with_the_token() -> None:
     for folder in FOLDERS:
         page = request("GET", f"/test-token/{folder}")
+        assert "location.replace(to)" not in page["body"], folder
         assert page["statusCode"] == 200, folder
         assert page["headers"]["content-type"].startswith("text/html")
         assert request("GET", f"/wrong-token/{folder}")["statusCode"] == 404
 
-    # A page asked for without its trailing slash is sent to the folder
-    assert request("GET", "/test-token")["headers"]["location"] == "/test-token/"
-    assert request("GET", "/test-token/trumps")["headers"]["location"] == "/test-token/trumps/"
+    # Asked for without its last slash, a page has the browser add it. The site must not name an
+    # address, because it may be shared under one that it doesn't know
+    for path in ("/test-token", "/test-token/trumps"):
+        page = request("GET", path)
+        assert page["statusCode"] == 200 and "location" not in page["headers"]
+        assert page["body"] == tracker.ADD_SLASH and "test-token" not in page["body"]
 
     assert request("GET", "/")["statusCode"] == 404
     assert request("POST", "/wrong-token/api/advise", {})["statusCode"] == 404

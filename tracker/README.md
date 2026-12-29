@@ -78,6 +78,9 @@ are shared (`rooms.py`, `store.py`, `room.js`).
   together with what it costs, so neither can happen without the other. While a game of Blob is
   being played, other people see its players' balances from before it, which would otherwise give
   the scores away.
+- People can be invited to a game by their account, from its waiting room.
+  The invitation is kept in the game's document (`invites.py`), and shows on their All games page,
+  which asks `POST api/invites` for the ones they could still join.
 - Every page loads `avatar.js`, which draws avatars from a small list of choices, `accounts.js`,
   and `menu.js`, which adds the balance and the menu to the page's header.
 - `store.py` keeps the games and accounts: in a SQLite file when run locally, and the games only

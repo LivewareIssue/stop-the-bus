@@ -71,7 +71,7 @@ def test_page_is_served() -> None:
     event = {"requestContext": {"http": {"method": "GET"}}, "rawPath": "/test-token/play/"}
     assert tracker.handler(event)["statusCode"] == 200
     event["rawPath"] = "/test-token/play"
-    assert tracker.handler(event)["statusCode"] == 308
+    assert tracker.handler(event)["body"] == tracker.ADD_SLASH
     event["rawPath"] = "/nope/play/"
     assert tracker.handler(event)["statusCode"] == 404
 

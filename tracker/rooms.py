@@ -96,6 +96,10 @@ def person_of(doc: Doc, key: object) -> int:
     raise GameError("That link is not for this game")
 
 
+def is_full(doc: Doc, max_players: int) -> bool:
+    return len(doc["people"]) + doc["bots"] >= max_players
+
+
 def join_room(doc: Doc, code: object, name: object, max_players: int) -> str:
     """Take a place in the waiting room. Returns the new person's own key."""
     if not isinstance(code, str) or not secrets.compare_digest(
@@ -104,7 +108,7 @@ def join_room(doc: Doc, code: object, name: object, max_players: int) -> str:
         raise GameError("That link is not for this game")
     if doc["phase"] != "lobby":
         raise GameError("That game has already started")
-    if len(doc["people"]) + doc["bots"] >= max_players:
+    if is_full(doc, max_players):
         raise GameError("That game is full")
 
     taken: set[str] = {info["name"] for info in doc["people"]}

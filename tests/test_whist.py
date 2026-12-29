@@ -102,6 +102,29 @@ def test_waiting_room_and_limits() -> None:
     assert "full" in call(join)[1]["error"]
 
 
+def test_the_host_chooses_the_difficulty_in_the_waiting_room(fresh_store: SqliteStore) -> None:
+    made = ok({"op": "create", "kind": "whist", "name": "Ann", "bots": 0})
+    host = {"game": made["game"], "key": made["key"]}
+    join = {"op": "join", "game": made["game"], "code": made["view"]["join"], "name": "Ben"}
+    assert made["view"]["level"] == whist.USUAL_LEVEL
+    assert ok(host | {"op": "bots", "bots": 1})["view"]["bots"] == 1
+    assert ok(host | {"op": "level", "level": 5})["view"]["level"] == 5
+    for level in (0, 6, "3", None, 2.0, True):
+        assert call(host | {"op": "level", "level": level})[0] == 400, level
+
+    ok(host | {"op": "bots", "bots": 0})
+    guest = {"game": made["game"], "key": ok(join)["key"]}
+    assert "Only the host" in call(guest | {"op": "level", "level": 1})[1]["error"]
+    ok(host | {"op": "start"})
+    assert "already started" in call(host | {"op": "level", "level": 1})[1]["error"]
+    doc = fresh_store.get(made["game"])
+    assert doc is not None and doc["level"] == 5
+
+    sevens = ok({"op": "create", "kind": "sevens", "name": "Ann", "bots": 1})
+    asking = {"game": sevens["game"], "key": sevens["key"], "op": "level", "level": 1}
+    assert call(asking)[0] == 400, "its agents have no levels"
+
+
 @pytest.mark.parametrize("level", [1, 3, 5])
 def test_a_whole_game_against_the_agent(fresh_store: SqliteStore, level: int) -> None:
     rng = random.Random(4)

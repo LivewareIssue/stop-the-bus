@@ -124,6 +124,17 @@ class SqliteStore:
         )
         return [json.loads(doc) for (doc,) in rows]
 
+    def invitations(self, who: str) -> list[Doc]:
+        """Every waiting room somebody has been invited to and hasn't answered, newest first."""
+        rows = self.db.execute(
+            "SELECT doc FROM games WHERE doc ->> '$.phase' = 'lobby' AND expires >= ?"
+            " AND NOT coalesce(doc ->> '$.ended', 0) AND EXISTS (SELECT 1 FROM"
+            " json_each(doc, '$.invites') WHERE key = ? AND NOT value ->> '$.declined')"
+            " ORDER BY rowid DESC",
+            (int(time.time()), who),
+        )
+        return [json.loads(doc) for (doc,) in rows]
+
     def forget_expired(self) -> None:
         """Delete old games. What they did to people's money stays in the history."""
         with self._together():
