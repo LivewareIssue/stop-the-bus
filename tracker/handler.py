@@ -330,11 +330,6 @@ def game_api(payload: object) -> dict[str, Any]:
         money.set_up(created, payload)
         account: rooms.Doc | None = money.account_for(created, payload, STORE)
         created["people"][rooms.HOST] |= introduction(payload, account)
-        asked: object = payload.get("invite", [])
-        if not isinstance(asked, list):
-            raise ValueError("Expected 'invite' to be a list")
-        for who in asked:
-            invites.send(created, rooms.HOST, who, GAMES[kind].MAX_PLAYERS, STORE)
         STORE.create(created)
         return {
             "game": created["id"],
@@ -387,6 +382,8 @@ def game_api(payload: object) -> dict[str, Any]:
                 game.sit(doc, person, payload)
             case "bots" if not hasattr(game, "sit"):
                 rooms.set_bots(doc, person, payload.get("bots"), game.MAX_PLAYERS)
+            case "level" if hasattr(game, "set_level"):
+                game.set_level(doc, person, payload.get("level"))
             case "invite":
                 invites.send(doc, person, payload.get("who"), game.MAX_PLAYERS, STORE)
             case "start":

@@ -65,7 +65,11 @@ def new(name: str) -> str:
 
 def room(host: str | None = None, kind: str = "whist", **settings: Any) -> dict[str, Any]:
     create = {"op": "create", "kind": kind, "name": "Ann", "bots": 0, "me": host, "account": host}
-    return ok(create | settings)
+    asked = settings.pop("invite", [])
+    made = ok(create | settings)
+    for who in asked:
+        made |= ok(member(made, "invite", who=who))
+    return made
 
 
 def member(made: dict[str, Any], op: str, **more: Any) -> dict[str, Any]:
@@ -194,9 +198,7 @@ def test_invitations_that_make_no_sense_change_nothing(
     before = store.get(made["game"])
     for who in ("nobody", None, 3, [ben], ann):
         refused(member(made, "invite", who=who))
-        refused({"op": "create", "kind": "whist", "bots": 0, "me": ann, "invite": [who]})
-    refused({"op": "create", "kind": "whist", "bots": 0, "invite": ben})
-    assert "full" in refused({"op": "create", "kind": "whist", "bots": 1, "invite": [ben]})
+    assert "full" in refused(member(room(ann, bots=1), "invite", who=ben))
     assert "not for this game" in refused(member(made, "invite", who=ben) | {"key": "wrong"})
 
     for body in ([], {"op": "list"}, {"op": "list", "me": "nobody"}, {"op": "?", "me": ann}):

@@ -49,9 +49,7 @@ def new_game(settings: Doc) -> Doc:
     count: object = settings.get("count", ALL_TRICKS)
     if not isinstance(count, int) or count not in COUNTS:
         raise GameError("Either the last 13 tricks count, or all 26")
-    level: object = settings.get("level", USUAL_LEVEL)
-    if type(level) is not int or not 1 <= level <= BEST_LEVEL:
-        raise GameError(f"The difficulty goes from 1 to {BEST_LEVEL}")
+    level: int = check_level(settings.get("level", USUAL_LEVEL))
     doc: Doc = rooms.new_room(KIND, settings.get("name"), settings.get("bots", 1), MAX_PLAYERS)
     return doc | {
         "count": count,
@@ -76,6 +74,21 @@ def new_game(settings: Doc) -> Doc:
         "history": [],
         "winners": [],
     }
+
+
+def check_level(level: object) -> int:
+    if type(level) is not int or not 1 <= level <= BEST_LEVEL:
+        raise GameError(f"The difficulty goes from 1 to {BEST_LEVEL}")
+    return level
+
+
+def set_level(doc: Doc, person: int, level: object) -> None:
+    """Change how good the agent is, from the waiting room."""
+    if doc["phase"] != "lobby":
+        raise GameError("That game has already started")
+    if person != HOST:
+        raise GameError("Only the host can change the agents")
+    doc["level"] = check_level(level)
 
 
 def upgrade(doc: Doc) -> None:
@@ -270,7 +283,8 @@ def missed_trick(doc: Doc, seat: int) -> Doc | None:
 
 def view(doc: Doc, person: int) -> Doc:
     if doc["phase"] == "lobby":
-        return rooms.lobby_view(doc, person, MIN_PLAYERS, MAX_PLAYERS)
+        room: Doc = rooms.lobby_view(doc, person, MIN_PLAYERS, MAX_PLAYERS)
+        return room | {"level": doc["level"]}
 
     seat: int = doc["people"][person]["seat"]
     my_turn: bool = doc["phase"] == "play" and doc["turn"] == seat

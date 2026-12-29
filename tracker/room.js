@@ -9,7 +9,8 @@
 //               from a few is { id, label, value, options: [[text, value], ...] }
 //               or, for a longer list, a drop-down with `choices` in place of `options`
 //               or, for a slider, { id, label, value, levels: [text, ...] } with values from 1.
-//               One with `forAgents` is only shown if there are any
+//               One with `forAgents` is chosen in the waiting room, if there are any. It has to be
+//               a slider, and the server takes it as a request with the same name as its id
 //   minPlayers  the fewest players the game takes, if that is more than 2
 //   maxPlayers  the most players the game takes
 //   places      (main) => draw who is playing in the waiting room, if people choose their places.
@@ -43,8 +44,7 @@ let problem = "";           // last error, shown in the footer
 let looks = [];             // everyone's avatar, by seat, or null for a person without one
 let money = null;           // the pot and what this seat has paid and won, if the game is for money
 let ended = false;          // whether the host has ended the game
-let inviting = [];          // who to invite to a new game once it is created
-let lobby = { name: Accounts.current() ? Accounts.current().name : recall(NAME_KEY) || "", bots: 2, settings: {}, money: params.has("money"), agentsPay: false, prices: {} };
+let lobby = { name: recall(NAME_KEY) || "", settings: {}, money: params.has("money"), agentsPay: false, prices: {} };
 let invitees = [];          // everyone with an account, for the waiting room to invite
 let invites = {};           // which of them are "here", "invited" or have "declined"
 let polls = 0, pollTimer = null, shared = "";
@@ -98,15 +98,15 @@ function dropDown(setting, value) {
   return list;
 }
 // Drawing the page again would stop a slider in the middle of being moved, so moving it doesn't
-function slider(setting, value) {
+function slider(setting, value, onChange) {
   const box = el("div", "slider"), label = el("label", null, setting.label), range = el("input"), says = el("p", "note");
   range.type = "range"; range.id = label.htmlFor = setting.id; range.min = 1; range.max = setting.levels.length; range.value = value;
   const show = () => { says.textContent = setting.levels[range.value - 1]; range.setAttribute("aria-valuetext", says.textContent); };
-  range.addEventListener("input", () => { lobby.settings[setting.id] = Number(range.value); show(); });
+  range.addEventListener("input", show); range.addEventListener("change", () => onChange(Number(range.value)));
   show(); box.append(label, range, says); return box;
 }
 function settingRow(setting, value, onChange) {
-  if (setting.levels) return slider(setting, value);
+  if (setting.levels) return slider(setting, value, onChange);
   const row = el("div", "field");
   row.append(el("label", null, setting.label), setting.choices ? dropDown(setting, value) : setting.options ? optionButtons(setting.label, setting.options, value, onChange) : stepper(value, setting.min, setting.max, onChange, setting.step, setting.show));
   return row;
@@ -152,6 +152,10 @@ async function send(body) {
   } catch (e) { problem = e.message; }
   busy = false; polls = 0; render();
 }
+// The same, but without drawing the page again, for something that already shows what was chosen
+async function sendQuietly(body) {
+  try { take(await api(Object.assign({ game: GAME, key: KEY }, body))); } catch (e) { problem = e.message; render(); }
+}
 function act(action) { return send({ op: "act", action, version: view.version }); }
 
 async function refresh() {
@@ -161,13 +165,13 @@ async function refresh() {
     if (data.view) { polls = 0; problem = ""; take(data); render(); }
     else if (problem) { problem = ""; render(); }
   } catch (e) { problem = e.message; agentIn = null; render(); }
-  if (KEEPS_ACCOUNTS && view && view.phase === "lobby" && !ended) findInvitees();
+  if (KEEPS_ACCOUNTS && view && view.phase === "lobby" && !ended && !isFull()) findInvitees();
 }
 // Someone may have only just made their account
 async function findInvitees() {
   try {
     const found = (await Accounts.everyone()).people.map(({ id, name, look }) => ({ id, name, look }));
-    if (JSON.stringify(found) !== JSON.stringify(invitees)) { invitees = found; if (GAME) render(); else drawInvitePicker(); }
+    if (JSON.stringify(found) !== JSON.stringify(invitees)) { invitees = found; render(); }
   } catch (e) { /* the link still works */ }
 }
 // Ask again only while something can change without us: another person's move or arrival.
@@ -216,8 +220,7 @@ function renderMoneyChoice(block) {
     block.append(settingRow({ label, min: PRICE_STEP, max: HIGHEST_PRICE, step: PRICE_STEP, show: Money.brief }, lobby.prices[id], price => { lobby.prices[id] = price; render(); }));
   }
   if (PAGE.kind === "stopbus") block.append(el("p", "note", "That’s " + Money.brief(lobby.prices.life * lobby.settings.lives) + " each to join."));
-  if (!lobby.bots) return;
-  block.append(settingRow({ label: "Agents play for money", options: ON_OFF }, lobby.agentsPay, on => { lobby.agentsPay = on; render(); }), el("p", "note", agentsText(lobby.agentsPay)));
+  if (!PAGE.places) block.append(settingRow({ label: "Agents play for money", options: ON_OFF }, lobby.agentsPay, on => { lobby.agentsPay = on; render(); }));
 }
 
 // Who got the pot, and what that means for you. Goes above the Play again button
@@ -234,14 +237,8 @@ function moneyResult() {
 }
 
 /* ---------- starting and joining ---------- */
-// Your avatar and name, or a box for your name if you aren't logged in or the game isn't for money
-function nameField(block, forMoney) {
-  const me = Accounts.current();
-  if (forMoney && !me) return;
-  if (forMoney) {
-    const row = el("div", "playing-as"); row.append(pictureOf(me.look, me.name), el("b", null, me.name), el("span", "sub", Money.full(me.balance)));
-    block.append(row); return;
-  }
+// A box for your name, if you aren't logged in to an account that has one
+function nameField(block) {
   const nl = el("label", null, "Your name"); nl.htmlFor = "name";
   const input = el("input"); input.type = "text"; input.id = "name"; input.maxLength = 14; input.value = lobby.name; input.autocomplete = "nickname";
   input.addEventListener("input", () => { lobby.name = input.value; });
@@ -250,8 +247,8 @@ function nameField(block, forMoney) {
 // What everyone else in the game is told about you, and the account a game for money is played with
 function introduction(forMoney) {
   const me = Accounts.current();
-  if (!forMoney) remember(NAME_KEY, lobby.name);
-  return { name: forMoney ? me.name : lobby.name, look: me ? me.look : null, me: me ? me.id : null, account: forMoney ? me.id : null };
+  if (!me) remember(NAME_KEY, lobby.name);
+  return { name: me ? me.name : lobby.name, look: me ? me.look : null, me: me ? me.id : null, account: forMoney ? me.id : null };
 }
 function memberUrl(game, key) { return "?g=" + encodeURIComponent(game) + "&k=" + encodeURIComponent(key); }
 
@@ -261,42 +258,18 @@ function inviteeRow(p, note, b) {
   b.setAttribute("aria-label", b.textContent + " " + p.name);
   row.append(pictureOf(p.look, p.name), who, b); return row;
 }
-// Everyone else with an account, to pick from for a new game. They are invited once it is created.
-// The list is filled in by itself, because drawing the whole page again would close a drop-down
-const invitePicker = el("section", "block tight");
-function drawInvitePicker() {
-  const me = Accounts.current(), others = invitees.filter(p => !(me && p.id === me.id));
-  invitePicker.replaceChildren(el("span", "label", "Invite a player"));
-  invitePicker.style.display = others.length && !(PAGE.maxPlayers === 2 && lobby.bots) ? "" : "none";
-  for (const p of others) {
-    const on = inviting.includes(p.id);
-    const b = textButton("btn" + (on ? " on" : ""), on ? "Inviting" : "Invite", () => {
-      inviting = on ? inviting.filter(id => id !== p.id) : [...inviting, p.id].slice(1 - PAGE.maxPlayers);   // The last ones chosen, if there isn't room for them all
-      lobby.bots = Math.min(lobby.bots, PAGE.maxPlayers - 1 - inviting.length);
-      render();
-    });
-    b.setAttribute("aria-pressed", String(on)); invitePicker.append(inviteeRow(p, null, b));
-  }
-}
-
 function renderCreate(main, actions) {
   const block = el("section", "block");
-  nameField(block, lobby.money);
-  const settings = forAgents => { for (const setting of PAGE.settings || []) if (!setting.forAgents === !forAgents) block.append(settingRow(setting, lobby.settings[setting.id], v => { lobby.settings[setting.id] = v; render(); })); };
-  settings(false);
-  const setBots = v => { lobby.bots = v; if (PAGE.maxPlayers === 2 && v) inviting = []; render(); };
-  const agents = PAGE.maxPlayers === 2 ? { label: "Play against", options: [["Agent", 1], ["Person", 0]] } : { label: "Agents", min: 0, max: PAGE.maxPlayers - 1 - inviting.length };
+  if (!Accounts.current() && !lobby.money) nameField(block);
+  for (const setting of PAGE.settings || []) if (!setting.forAgents) block.append(settingRow(setting, lobby.settings[setting.id], v => { lobby.settings[setting.id] = v; render(); }));
   if (PAGE.extras) PAGE.extras(block);
-  if (!PAGE.places) block.append(settingRow(agents, lobby.bots, setBots));
-  if (lobby.bots) settings(true);
   renderMoneyChoice(block);
-  if (PAGE.maxPlayers > 2 && !PAGE.places) block.append(el("p", "note", "You can change the agents again in the waiting room. A game has " + (PAGE.minPlayers || 2) + " to " + PAGE.maxPlayers + " players in all."));
-  main.append(block, invitePicker); drawInvitePicker();
+  main.append(block);
   if (lobby.money && !Accounts.current()) { actions.append(loginButton("Log in to play for money", location.pathname + "?money=1")); return; }
   actions.append(textButton("btn primary", busy ? "Setting up…" : "Create game", async () => {
     busy = true; problem = ""; render();
     try {
-      const choices = { op: "create", kind: PAGE.kind, bots: lobby.bots, money: lobby.money, agents_pay: lobby.money && lobby.agentsPay, prices: lobby.prices, invite: inviting };
+      const choices = { op: "create", kind: PAGE.kind, bots: 0, money: lobby.money, agents_pay: lobby.money && lobby.agentsPay, prices: lobby.prices };
       const data = await api(Object.assign(choices, introduction(lobby.money), lobby.settings));
       Accounts.rememberGame(data.game, data.key, PAGE.kind);
       location.replace(memberUrl(data.game, data.key));
@@ -309,9 +282,14 @@ function renderJoin(main, actions) {
   block.append(el("span", "label", "You have been invited"));
   block.append(el("p", "note", "Join a game of " + PAGE.name + ". You play on this phone" + (PAGE.board ? "." : " and only you see your cards.")));
   const forMoney = params.has("m");   // The link says so. The server checks
-  nameField(block, forMoney);
+  const me = Accounts.current();
+  if (me) {
+    const row = el("div", "playing-as"); row.append(pictureOf(me.look, me.name), el("b", null, me.name));
+    if (forMoney) row.append(el("span", "sub", Money.full(me.balance)));
+    block.append(row);
+  } else if (!forMoney) nameField(block);
   main.append(block);
-  if (forMoney && !Accounts.current()) { actions.append(loginButton("Log in to join", true)); return; }
+  if (forMoney && !me) { actions.append(loginButton("Log in to join", true)); return; }
   actions.append(textButton("btn primary", busy ? "Joining…" : "Join the game", async () => {
     busy = true; problem = ""; render();
     try {
@@ -323,31 +301,35 @@ function renderJoin(main, actions) {
 }
 
 function inviteLink() { return location.origin + location.pathname + "?g=" + encodeURIComponent(GAME) + "&j=" + encodeURIComponent(view.join) + (money ? "&m=1" : ""); }
-// Everyone with an account who isn't here yet. An invitation turns up on their All games page
-function renderInvitees(main) {
+// Everyone with an account who isn't here yet, and a link for anyone else. An invitation turns up
+// on their All games page
+const ROWS_SHOWN = 4;
+let scrolledTo = 0;         // how far down that list is, since the page is drawn again around it
+function renderInvite(main) {
   const me = Accounts.current(), others = invitees.filter(p => invites[p.id] !== "here" && !(me && p.id === me.id));
-  if (!others.length) return;
-  const block = el("section", "block tight"); block.append(el("span", "label", "Invite a player"));
-  for (const p of others) {
+  const block = el("section", "block tight"), box = el("div", "scroll-box"), list = el("div", "scroll-list"), bar = el("div", "scroll-bar");
+  const rows = others.map(p => {
     const asked = invites[p.id] === "invited";
-    block.append(inviteeRow(p, invites[p.id] === "declined" ? "Declined" : null, textButton("btn", asked ? "Invited" : "Invite", () => send({ op: "invite", who: p.id }), asked)));
-  }
+    return inviteeRow(p, invites[p.id] === "declined" ? "Declined" : null, textButton("btn", asked ? "Invited" : "Invite", () => send({ op: "invite", who: p.id }), asked));
+  });
+  const manual = () => { shared = "manual"; render(); };
+  const copy = () => { try { navigator.clipboard.writeText(inviteLink()).then(() => { shared = "copied"; render(); }, manual); } catch (e) { manual(); } };
+  const link = el("div", "copy-row"); link.append(el("p", "link", inviteLink()), textButton("btn", shared === "copied" ? "Copied" : "Copy link", copy));
+  list.append(...rows); box.append(list); block.append(el("span", "label", "Invite a player"), box, link);
+  if (shared === "manual") block.append(el("p", "note", "Press and hold the link to copy it."));
   main.append(block);
+  if (rows.length <= ROWS_SHOWN) return;
+  // iPhones hide their own scroll bars, so nobody would know that there are more
+  box.classList.add("long"); box.append(bar);
+  list.style.maxHeight = rows[ROWS_SHOWN - 1].getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top + "px";
+  const show = () => { scrolledTo = list.scrollTop; bar.style.height = 100 * list.clientHeight / list.scrollHeight + "%"; bar.style.top = 100 * scrolledTo / list.scrollHeight + "%"; };
+  list.scrollTop = scrolledTo; show(); list.addEventListener("scroll", show);
 }
+// Agents that only fill places give them up to people
+function isFull() { return view.people.length + (PAGE.places ? 0 : view.bots) >= view.max_players; }
 function renderWaitingRoom(main, actions) {
   const total = view.people.length + view.bots;
-
-  const invite = el("section", "block");
-  invite.append(el("span", "label", "Send this link to the other players"));
-  invite.append(el("p", "link", inviteLink()));
-  const two = el("div", "two");
-  const manual = () => { shared = "Press and hold the link to copy it."; render(); };
-  const copy = () => { try { navigator.clipboard.writeText(inviteLink()).then(() => { shared = "Copied."; render(); }, manual); } catch (e) { manual(); } };
-  if (navigator.share) two.append(textButton("btn primary", "Share link", () => { navigator.share({ title: PAGE.name, text: "Join my game of " + PAGE.name, url: inviteLink() }).catch(() => {}); }));
-  two.append(textButton("btn", "Copy link", copy));
-  invite.append(two, el("p", "note", shared || "One link for everyone. Each person who opens it takes a place, until the " + (PAGE.board ? "game starts." : "cards are dealt.")));
-  // Nobody else can join a full game. Agents that only fill places give them up to people
-  if ((PAGE.places ? view.people.length : total) < view.max_players) { renderInvitees(main); main.append(invite); }
+  if (!isFull()) renderInvite(main);   // Nobody else can join a full game
   if (PAGE.places) PAGE.places(main); else renderSeated(main, total);
   if (money) {
     const block = el("section", "block"); block.append(el("span", "label", "For money"), el("p", "note", pricesText(money.prices, view.starting_lives)));
@@ -356,11 +338,8 @@ function renderWaitingRoom(main, actions) {
   }
 
   if (!view.host) actions.append(el("p", "wait", "Waiting for " + view.people[0] + (PAGE.board ? " to start…" : " to deal…")));
-  else if (PAGE.board) actions.append(textButton("btn primary", view.ready ? "Start the game" : "Each team needs a clue-giver and a guesser", () => send({ op: "start" }), !view.ready), el("p", "note", "Start once everyone is here. Nobody can take a place after that."));
-  else {
-    actions.append(textButton("btn primary", total < view.min_players ? "Needs at least " + view.min_players + " players" : "Deal the cards to " + total + " players", () => send({ op: "start" }), total < view.min_players));
-    actions.append(el("p", "note", "Deal once everyone is here. Nobody can take a place after that."));
-  }
+  else if (PAGE.board) actions.append(textButton("btn primary", view.ready ? "Start the game" : "Each team needs a clue-giver and a guesser", () => send({ op: "start" }), !view.ready));
+  else actions.append(textButton("btn primary", total < view.min_players ? "Needs at least " + view.min_players + " players" : "Deal the cards to " + total + " players", () => send({ op: "start" }), total < view.min_players));
 }
 
 function renderSeated(main, total) {
@@ -377,6 +356,7 @@ function renderSeated(main, total) {
   agents.append(el("label", null, view.bots === 1 ? "1 agent" : view.bots + " agents"));
   if (view.host) agents.append(stepper(view.bots, 0, view.max_players - view.people.length, v => send({ op: "bots", bots: v })));
   who.append(agents);
+  if (view.host && view.bots) for (const setting of PAGE.settings || []) if (setting.forAgents) who.append(settingRow(setting, view[setting.id], v => sendQuietly({ op: setting.id, [setting.id]: v })));
   main.append(who);
 }
 
@@ -412,13 +392,11 @@ function startRoom(page) {
   document.getElementById("title").textContent = page.name;
   for (const setting of page.settings || []) lobby.settings[setting.id] = setting.value;
   for (const [id, , usual] of PRICES[page.kind] || []) lobby.prices[id] = usual;
-  lobby.bots = Math.min(lobby.bots, page.maxPlayers - 1);
   // Put a person's own key in the address, so reloading or bookmarking brings back their place
   if (GAME && KEY && !params.get("k")) history.replaceState(null, "", memberUrl(GAME, KEY));
   if (GAME && KEY) { Accounts.rememberGame(GAME, KEY, page.kind); Menu.backTo = location.pathname + "?g=" + encodeURIComponent(GAME); }
   render();
   // Someone whose account this phone hadn't heard of yet can now be shown who they are playing as
-  if (!GAME && !Accounts.current()) Accounts.ready.then(() => { const me = Accounts.current(); if (me) { lobby.name = lobby.name || me.name; render(); } });
+  if (!KEY && !Accounts.current()) Accounts.ready.then(() => { if (Accounts.current()) render(); });
   if (GAME && KEY) refresh().then(schedulePoll);
-  if (!GAME && KEEPS_ACCOUNTS) { findInvitees(); setInterval(() => { if (!document.hidden) findInvitees(); }, 5000); }
 }
