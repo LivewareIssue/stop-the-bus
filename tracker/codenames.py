@@ -10,8 +10,11 @@ The rules this plays by:
   over at least one, and may turn over one more than the number. After 0 there is no limit.
 - Turning over a word that isn't theirs ends their turn. Turning over the assassin loses the game.
 - A team wins as soon as all its words are face up, whoever turned over the last one.
-- There can be a time limit for each clue, and for each team's guesses. The turn passes to the
-  other team when it runs out.
+- There can be a time limit for each clue, and for each team's guesses. If the host chose to
+  `enforce` it, the turn passes to the other team when it runs out.
+- Otherwise it is only there to be seen, and people in the same room can play out loud. A
+  clue-giver may give just the number, and once the time for a clue is up the team can guess
+  without one. Agents can't hear, so a clue for them always has to be typed.
 - Playing again passes the job of giving clues to the next in each team.
 
 People choose their team in the waiting room, and whether to give its clues. Both teams need a
@@ -74,10 +77,16 @@ def new_game(settings: Doc) -> Doc:
     limit: object = settings.get("limit", 0)
     if isinstance(limit, bool) or limit not in TIME_LIMITS:
         raise GameError("Unknown time limit")
+    enforce: object = settings.get("enforce", False)
+    if not isinstance(enforce, bool):
+        raise GameError("Whether to enforce the timer must be true or false")
     # Agents take the places that people leave, so nobody chooses how many there are
     doc: Doc = rooms.new_room(KIND, settings.get("name"), 0, MAX_PLAYERS)
     return doc | {
         "limit": limit,
+        "enforce": enforce,
+        # Whether the time for this turn has run out, if that isn't enforced
+        "time_up": False,
         "agents": settings.get("agents", True),
         **shuffled(settings.get("words", ORIGINAL["words"])),
         "words": [],
@@ -96,7 +105,10 @@ def shuffled(words: list[str]) -> Doc:
 
 
 def upgrade(doc: Doc) -> None:
-    """Games saved when there were several packs of words carry on with the original ones."""
+    """Games saved when there were several packs of words carry on with the original ones, and
+    those saved when the timer was always enforced carry on that way."""
+    doc.setdefault("enforce", True)
+    doc.setdefault("time_up", False)
     if "pool" not in doc:
         doc.update(shuffled(ORIGINAL["words"]), agents=True)
         del doc["pack"], doc["used"]
@@ -188,9 +200,14 @@ def begin_game(doc: Doc) -> None:
 # --- playing ---
 
 
+def start_clock(doc: Doc, seconds: int) -> None:
+    doc["time_up"] = False
+    rooms.start_clock(doc, seconds)
+
+
 def start_turn(doc: Doc, team: str) -> None:
     doc.update(team=team, phase=CLUE)
-    rooms.start_clock(doc, doc["limit"])
+    start_clock(doc, doc["limit"])
 
 
 def words_left(doc: Doc, team: str) -> int:
@@ -209,15 +226,26 @@ def guesses_left(doc: Doc) -> int:
     return allowed - len(clue["guesses"])
 
 
+def listening(doc: Doc) -> list[int]:
+    """The people guessing for the team whose turn it is, who can hear a clue that isn't typed."""
+    return [
+        index
+        for index, seat in enumerate(doc["seats"])
+        if seat["team"] == doc["team"] and not seat["clues"] and seat["kind"] == "human"
+    ]
+
+
 def acting(doc: Doc) -> list[int]:
     """The seats that can act now: a clue-giver, or everyone guessing for a team. Agents only
-    guess if there is nobody else to."""
+    guess if there is nobody else to. Once the time for a person's clue is up, both can."""
     seats: list[int] = [
         index
         for index, seat in enumerate(doc["seats"])
         if seat["team"] == doc["team"] and seat["clues"] == (doc["phase"] == CLUE)
     ]
     people: list[int] = [seat for seat in seats if doc["seats"][seat]["kind"] == "human"]
+    if people and doc["phase"] == CLUE and doc["time_up"]:
+        people += listening(doc)
     return people or seats
 
 
@@ -241,10 +269,11 @@ def too_close(clue: str, card: str) -> bool:
     return False
 
 
-def give_clue(doc: Doc, word: str, number: int) -> None:
+def give_clue(doc: Doc, word: str, number: int | None) -> None:
+    """Move on to the guessing. A clue that nobody typed has no word, and perhaps no number."""
     doc["clues"].append({"team": doc["team"], "word": word, "number": number, "guesses": []})
     doc["phase"] = GUESS
-    rooms.start_clock(doc, doc["limit"])
+    start_clock(doc, doc["limit"])
 
 
 def turn_over(doc: Doc, card: int) -> None:
@@ -263,7 +292,7 @@ def turn_over(doc: Doc, card: int) -> None:
 def finish(doc: Doc, winner: str) -> None:
     doc.update(phase="game_over", winner=winner)
     doc["games_played"] += 1
-    rooms.start_clock(doc, 0)
+    start_clock(doc, 0)
 
 
 # --- the agents ---
@@ -404,11 +433,13 @@ def guess_from_agent(doc: Doc) -> int | None:
 
 
 def run(doc: Doc) -> None:
-    """Pass on a turn that has run out of time, and let agents act, until a person is needed or
-    somebody wins."""
+    """Pass on a turn that has run out of time, if that is enforced, and let agents act, until a
+    person is needed or somebody wins."""
     for _ in range(MAX_STEPS_PER_REQUEST):
         if doc["phase"] not in (CLUE, GUESS):
             return
+        if rooms.out_of_time(doc) and not doc["enforce"]:
+            doc.update(time_up=True, turn_ends=None)
         if rooms.out_of_time(doc):
             if doc["phase"] == CLUE:
                 give_clue(doc, "", 0)
@@ -457,8 +488,14 @@ def record_decision(doc: Doc, seat: int, choice: object) -> None:
     )
 
 
+def can_say(doc: Doc) -> bool:
+    """Whether the clue can be given out loud, leaving only its number to choose."""
+    return not doc["enforce"] and bool(listening(doc))
+
+
 def check_clue(doc: Doc, word: object, number: object) -> tuple[str, int]:
-    if not isinstance(word, str) or not ONE_WORD.fullmatch(word.strip()):
+    said: bool = isinstance(word, str) and not word.strip() and can_say(doc)
+    if not isinstance(word, str) or not (said or ONE_WORD.fullmatch(word.strip())):
         raise GameError("A clue is one word, with only letters in it")
     word = word.strip()
     if len(word) > MAX_CLUE_LENGTH:
@@ -467,6 +504,8 @@ def check_clue(doc: Doc, word: object, number: object) -> tuple[str, int]:
         raise GameError("Choose how many words the clue is about")
     if not 0 <= number <= words_left(doc, doc["team"]):
         raise GameError("Your team doesn’t have that many words left")
+    if said:
+        return "", number
     for card in face_up(doc):
         if too_close(word, card):
             raise GameError(f"“{word}” is too close to {card}, which is on the board")
@@ -482,7 +521,7 @@ def act(doc: Doc, person: int, action: object) -> None:
         raise GameError("Expected an action")
     if doc["phase"] not in (CLUE, GUESS):
         raise GameError("There is no game in play")
-    if rooms.out_of_time(doc):
+    if rooms.out_of_time(doc) and doc["enforce"]:
         run(doc)  # Too late. They are shown whose turn it is now
         return
 
@@ -491,9 +530,14 @@ def act(doc: Doc, person: int, action: object) -> None:
         raise GameError("It is not your turn")
 
     kind: object = action.get("type")
-    if doc["phase"] == CLUE and kind == "clue":
+    gives_clues: bool = doc["seats"][seat]["clues"]
+    if doc["phase"] == CLUE and kind == "guess" and not gives_clues:
+        give_clue(doc, "", None)  # They heard it, and nobody has typed it
+
+    if doc["phase"] == CLUE and kind == "clue" and gives_clues:
         word, number = check_clue(doc, action.get("word"), action.get("number"))
-        record_decision(doc, seat, {"word": word, "number": number})
+        if word:
+            record_decision(doc, seat, {"word": word, "number": number})
         give_clue(doc, word, number)
 
     elif doc["phase"] == GUESS and kind == "guess":
@@ -512,7 +556,8 @@ def act(doc: Doc, person: int, action: object) -> None:
         start_turn(doc, other(doc["team"]))
 
     else:
-        raise GameError("Give a clue" if doc["phase"] == CLUE else "Turn over a word, or stop")
+        clue_next: bool = doc["phase"] == CLUE and gives_clues
+        raise GameError("Give a clue" if clue_next else "Turn over a word, or stop")
 
     run(doc)
 
@@ -573,6 +618,8 @@ def view(doc: Doc, person: int) -> Doc:
         "left": {team: words_left(doc, team) for team in TEAMS},
         "clues": doc["clues"],
         "guesses_left": guesses_left(doc) if doc["phase"] == GUESS else 0,
-        "time_left": rooms.time_left(doc),
+        "time_left": 0 if doc["time_up"] else rooms.time_left(doc),
+        "enforce": doc["enforce"],
+        "can_say": playing and can_say(doc),
         "winner": doc["winner"],
     }

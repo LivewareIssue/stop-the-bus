@@ -36,7 +36,8 @@ function me() { return view.seats[view.you]; }
 function playing() { return view.phase === "clue" || view.phase === "guess"; }
 function myTurn() { return playing() && view.turn === view.you; }
 function lastClue() { return view.clues[view.clues.length - 1]; }
-function clueText({ word, number }) { return word ? word + " " + number : "ran out of time"; }
+// A clue without a word was said out loud, unless running out of time ends the turn
+function clueText({ word, number }) { return !word && view.enforce ? "ran out of time" : (word || "said aloud") + (number === null ? "" : " " + number); }
 
 /* ---------- the waiting room ---------- */
 function renderPlaces(main) {
@@ -87,7 +88,7 @@ function renderTeams(main) {
 }
 
 function renderWords(main) {
-  const board = el("section", "words"), guessing = myTurn() && view.phase === "guess";
+  const board = el("section", "words"), guessing = myTurn() && (view.phase === "guess" || !me().clues);
   view.cards.forEach((card, index) => {
     const can = guessing && !card.turned;
     const cls = "word" + (card.turned ? " turned" : "") + (card.colour ? " " + card.colour : "");
@@ -136,10 +137,10 @@ function heading(actions, text) {
 function renderClueForm(actions) {
   heading(actions, "Your clue");
   const input = el("input"); input.type = "text"; input.maxLength = 20; input.value = clue.word;
-  input.setAttribute("aria-label", "Your clue, one word"); input.placeholder = "One word";
+  input.setAttribute("aria-label", "Your clue, one word"); input.placeholder = view.can_say ? "Type it or say it" : "One word";
   input.autocomplete = "off"; input.autocapitalize = "none"; input.spellcheck = false; input.setAttribute("autocorrect", "off"); input.enterKeyHint = "done";
   const give = textButton("btn primary", "Give clue", () => act({ type: "clue", word: clue.word, number: clue.number }));
-  const check = () => { give.disabled = busy || !clue.word.trim() || clue.number === null; };
+  const check = () => { give.disabled = busy || clue.number === null || !(clue.word.trim() || view.can_say); };
   input.addEventListener("input", () => { clue.word = input.value; check(); });
   input.addEventListener("keydown", e => { if (e.key === "Enter") input.blur(); });
   const numbers = el("div", "numbers"); numbers.setAttribute("role", "group"); numbers.setAttribute("aria-label", "How many words it is about");
@@ -155,7 +156,7 @@ function renderClueForm(actions) {
 }
 
 function renderTurn(actions) {
-  const team = TEAMS[view.team], seat = view.turn === null ? null : view.seats[view.turn];
+  const team = TEAMS[view.team];
   if (view.phase === "game_over") {
     const last = lastClue(), killed = last && last.guesses.some(card => view.cards[card].colour === "assassin");
     const say = el("p", "say", view.winner === me().team ? "Your team wins!" : TEAMS[view.winner] + " team wins.");
@@ -164,12 +165,14 @@ function renderTurn(actions) {
     return;
   }
   if (view.phase === "clue") {
-    if (myTurn()) renderClueForm(actions); else heading(actions, "Waiting for " + seat.name + "’s clue…");
+    // Once the time is up, they may have heard the clue
+    const giver = view.seats.find(seat => seat.team === view.team && seat.clues).name;
+    if (myTurn() && me().clues) renderClueForm(actions); else heading(actions, myTurn() ? "Guess, or wait for " + giver + "’s clue" : "Waiting for " + giver + "’s clue…");
     return;
   }
   const given = lastClue(), yours = myTurn(), row = el("div", "clue-now " + view.team);
   heading(actions, yours ? "Your turn to guess" : team + " is guessing…");
-  row.append(el("b", null, given.word), el("b", null, String(given.number)));
+  row.append(el("b", null, given.word || "Said aloud"), el("b", null, given.number === null ? "" : String(given.number)));
   actions.append(row);
   if (yours) actions.append(textButton("btn", "End turn", () => act({ type: "stop" }), !given.guesses.length));
 }
@@ -190,6 +193,7 @@ startRoom({
   settings: [
     words,
     { id: "limit", label: "Timer", value: 0, options: [["Off", 0], ["1m", 60], ["2m", 120], ["3m", 180]] },
+    { id: "enforce", label: "Enforce timer", value: false, options: ON_OFF, when: () => lobby.settings.limit > 0 },
   ],
   maxPlayers: 10,
   board: true,

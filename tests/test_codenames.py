@@ -208,7 +208,15 @@ def test_only_the_host_starts_and_nobody_moves_afterwards() -> None:
 
 
 @pytest.mark.parametrize(
-    "wrong", [{"pack": "Missing"}, {"pack": 1}, {"limit": 5}, {"limit": True}, {"money": True}]
+    "wrong",
+    [
+        {"pack": "Missing"},
+        {"pack": 1},
+        {"limit": 5},
+        {"limit": True},
+        {"enforce": 1},
+        {"money": True},
+    ],
 )
 def test_settings_that_do_not_exist_are_refused(wrong: dict[str, Any]) -> None:
     assert call({"op": "create", "kind": "codenames", "name": "Ann"} | wrong)[0] == 400
@@ -279,7 +287,7 @@ def test_a_clue_is_seen_by_everyone_and_starts_the_guessing() -> None:
     ],
 )
 def test_clues_that_break_the_rules_are_refused(word: Any, number: Any, why: str) -> None:
-    doc = giving()
+    doc = giving(enforce=True)
     with pytest.raises(GameError, match=why):
         codenames.act(doc, 0, {"type": "clue", "word": word, "number": number})
     assert doc["phase"] == "clue" and doc["clues"] == []
@@ -398,8 +406,8 @@ def test_only_the_first_of_two_taps_counts() -> None:
 # --- the timer ---
 
 
-def test_a_turn_passes_when_the_time_runs_out(clock: Clock) -> None:
-    table = four_people(limit=60)
+def test_a_turn_passes_when_the_time_runs_out_if_that_is_enforced(clock: Clock) -> None:
+    table = four_people(limit=60, enforce=True)
     answer = table.ask(0, "state")
     team = answer["view"]["team"]
     giver, guesser = (0, 2) if team == RED else (1, 3)
@@ -425,6 +433,85 @@ def test_a_turn_passes_when_the_time_runs_out(clock: Clock) -> None:
         "number": 0,
         "guesses": [],
     }
+
+
+def test_nobody_has_to_type_a_clue_unless_the_timer_is_enforced(clock: Clock) -> None:
+    table = four_people(limit=60)
+    team = table.view(0)["team"]
+    giver, guesser, waiting = (0, 2, 3) if team == RED else (1, 3, 2)
+    assert "not your turn" in table.refused(guesser, {"type": "guess", "card": 0})
+    clock.now += 60
+    answer = table.ask(guesser, "state")
+    view = answer["view"]
+    assert "agent_in" not in answer, "nothing else happens by itself"
+    assert (view["team"], view["phase"], view["time_left"]) == (team, "clue", 0)
+    assert view["turn"] == view["you"] and view["clues"] == []
+    assert "not your turn" in table.refused(waiting, {"type": "guess", "card": 0})
+    assert "Turn over a word" in table.refused(guesser, {"type": "stop"})
+    late = {"type": "clue", "word": "zzyzxian", "number": 1}
+    assert "Turn over a word" in table.refused(guesser, late)
+    assert "Give a clue" in table.refused(giver, {"type": "guess", "card": 0})
+    assert table.view(giver)["turn"] == view["you"] - 1, "it is still their turn as well"
+
+    key = tracker.STORE.get(table.game)["key"]
+    mine = [card for card, colour in enumerate(key) if colour == team]
+    view = table.act(guesser, {"type": "guess", "card": mine[0]})
+    assert view["clues"] == [{"team": team, "word": "", "number": None, "guesses": mine[:1]}]
+    assert (view["phase"], view["time_left"]) == ("guess", 60)
+    clock.now += 100
+    view = table.view(guesser)
+    assert (view["team"], view["phase"], view["time_left"]) == (team, "guess", 0)
+    for card in mine[1:4]:
+        view = table.act(guesser, {"type": "guess", "card": card})
+    assert view["team"] == team and view["time_left"] == 0, "nobody said how many"
+    view = table.act(guesser, {"type": "stop"})
+    assert (view["team"], view["time_left"]) == (codenames.other(team), 60)
+
+
+def test_a_clue_can_be_typed_after_the_time_is_up(clock: Clock) -> None:
+    table = four_people(limit=60)
+    giver = 0 if table.view(0)["team"] == RED else 1
+    version = table.view(giver)["version"]
+    clock.now += 61
+    clue = {"type": "clue", "word": "zzyzxian", "number": 1}
+    view = table.ask(giver, "act", version=version, action=clue)["view"]
+    assert (view["phase"], view["clues"][-1]["word"]) == ("guess", "zzyzxian")
+    assert view["time_left"] == 60
+
+
+@pytest.mark.parametrize("limit", [0, 60])
+def test_a_clue_can_be_said_out_loud_with_only_its_number(limit: int) -> None:
+    table = four_people(limit=limit)
+    giver = 0 if table.view(0)["team"] == RED else 1
+    assert table.view(giver)["can_say"]
+    assert "how many" in table.refused(giver, {"type": "clue", "word": "", "number": None})
+    view = table.act(giver, {"type": "clue", "word": " ", "number": 2})
+    assert (view["phase"], view["guesses_left"]) == ("guess", 3)
+    assert (view["clues"][-1]["word"], view["clues"][-1]["number"]) == ("", 2)
+
+
+def test_agents_cannot_hear_a_clue() -> None:
+    doc = giving()
+    doc["seats"][2]["kind"] = "bot"
+    doc["time_up"] = True
+    assert not codenames.view(doc, 0)["can_say"] and codenames.acting(doc) == [0]
+    with pytest.raises(GameError, match="one word"):
+        codenames.act(doc, 0, {"type": "clue", "word": "", "number": 1})
+
+
+def test_an_agent_gives_its_clue_however_late(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rooms, "AGENT_TURN_SECONDS", 1.5)
+    doc = giving(limit=60)
+    doc["seats"][0]["kind"] = "bot"
+    codenames.start_turn(doc, RED)
+    clock.now += 500
+    codenames.run(doc)
+    assert doc["time_up"] and codenames.acting(doc) == [0]
+    clock.now += 10
+    codenames.run(doc)
+    assert doc["phase"] == "guess" and doc["clues"][-1]["word"] and not doc["time_up"]
 
 
 def test_nothing_is_timed_unless_it_was_asked_for(clock: Clock) -> None:
@@ -592,13 +679,14 @@ def test_no_word_comes_back_until_there_are_too_few_left() -> None:
 def test_a_game_from_before_there_was_one_set_of_words_carries_on() -> None:
     table = four_people()
     doc = tracker.STORE.get(table.game)
-    for name in ("pool", "dealt", "agents"):
+    for name in ("pool", "dealt", "agents", "enforce", "time_up"):
         del doc[name]
     doc |= {"pack": "food", "used": doc["words"], "version": doc["version"] + 1}
     assert tracker.STORE.update(doc, doc["version"] - 1)
     giver = 0 if doc["team"] == RED else 1
     view = table.act(giver, {"type": "clue", "word": "zzyzxian", "number": 1})
     assert view["phase"] == "guess" and [c["word"] for c in view["cards"]] == doc["words"]
+    assert view["enforce"], "as it always was"
     doc = tracker.STORE.get(table.game)
     codenames.finish(doc, RED)
     codenames.play_again(doc, doc["games_played"])

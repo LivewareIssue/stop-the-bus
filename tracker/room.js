@@ -9,6 +9,7 @@
 //               from a few is { id, label, value, options: [[text, value], ...] }
 //               or, for a longer list, a drop-down with `choices` in place of `options`
 //               or, for a slider, { id, label, value, levels: [text, ...] } with values from 1.
+//               One with `when` is only shown while that says so
 //               One with `forAgents` is chosen in the waiting room, if there are any. It has to be
 //               a slider, and the server takes it as a request with the same name as its id
 //   minPlayers  the fewest players the game takes, if that is more than 2
@@ -137,6 +138,10 @@ async function api(body) {
     return data;
   }
 }
+// What an answer shows, apart from the clock, which each page keeps going by itself
+function shows(data) {
+  return JSON.stringify([Object.assign({}, data.view, { version: 0, time_left: data.view.time_left == null }), data.looks, data.money || null, data.ended, data.invites || {}]);
+}
 // Keep the latest answer about the game, and what it says about the balance of whoever is playing
 function take(data) {
   view = data.view; viewedAt = Date.now(); looks = data.looks; money = data.money || null; ended = data.ended; invites = data.invites || {};
@@ -162,7 +167,11 @@ async function refresh() {
   try {
     const data = await api({ op: "state", game: GAME, key: KEY, version: view ? view.version : null });
     agentIn = data.agent_in ?? null;
-    if (data.view) { polls = 0; problem = ""; take(data); render(); }
+    if (data.view) {
+      // Drawing the page again closes the keyboard, so only do it if something on it has changed
+      const same = view && !problem && shows(data) === shows({ view, looks, money, ended, invites });
+      polls = 0; problem = ""; take(data); if (!same) render();
+    }
     else if (problem) { problem = ""; render(); }
   } catch (e) { problem = e.message; agentIn = null; render(); }
   if (KEEPS_ACCOUNTS && view && view.phase === "lobby" && !ended && !isFull()) findInvitees();
@@ -261,7 +270,7 @@ function inviteeRow(p, note, b) {
 function renderCreate(main, actions) {
   const block = el("section", "block");
   if (!Accounts.current() && !lobby.money) nameField(block);
-  for (const setting of PAGE.settings || []) if (!setting.forAgents) block.append(settingRow(setting, lobby.settings[setting.id], v => { lobby.settings[setting.id] = v; render(); }));
+  for (const setting of PAGE.settings || []) if (!setting.forAgents && (!setting.when || setting.when())) block.append(settingRow(setting, lobby.settings[setting.id], v => { lobby.settings[setting.id] = v; render(); }));
   if (PAGE.extras) PAGE.extras(block);
   renderMoneyChoice(block);
   main.append(block);
